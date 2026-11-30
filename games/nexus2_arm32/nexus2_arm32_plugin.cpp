@@ -1,6 +1,8 @@
 #include "nexus2_arm32_plugin.h"
 
+#include "zen/gl_ui.h"
 #include "zen/gles1_bridge.h"
+#include "zen/pixel_font.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -410,21 +412,87 @@ void Nexus2Arm32Plugin::render_frame() {
         send_clet_event(0x20, 1, item);
     }
 
-    // Zenonia 2's initial status 1 is a Java splash/title wait; send Java signal / action key once
-    if (cfg_.id == "zenonia2" && !boot_title_skipped_ && current_ui_status_ == 1) {
-        if (frame_count_ == 25 || frame_count_ == 40) {
+    // Step through queued Zenonia 3 Home Menu key press (hold 2 frames so KeyProcMenu latches)
+    if (pending_macro_target_ >= 0) {
+        if (pending_macro_timer_ > 0) {
+            --pending_macro_timer_;
+        } else {
+            int gx_key = (pending_macro_target_ == 0) ? 49 : kKeyAction;
+            if (pending_macro_step_ == 0) {
+                send_clet_event(kEventKeyDown, gx_key, 0);
+                pending_macro_step_ = 1;
+                pending_macro_timer_ = 2;
+            } else {
+                send_clet_event(kEventKeyUp, gx_key, 0);
+                pending_macro_target_ = -1;
+                pending_macro_step_ = 0;
+            }
+        }
+    }
+
+    // Zenonia 2 & 3's initial status 1 is a Java splash/title wait; send Java signal once
+    if ((cfg_.id == "zenonia2" || cfg_.id == "zenonia3") && !boot_title_skipped_ && current_ui_status_ == 1) {
+        if (cfg_.id == "zenonia3") {
+            if ((frame_count_ % 15) == 5) {
+                send_clet_event(kEventJavaSignal, kKeyAction, 0);
+            }
+        } else if (frame_count_ == 25 || frame_count_ == 40) {
             send_clet_event(kEventJavaSignal, kKeyAction, 0);
         } else if (frame_count_ == 45) {
             boot_title_skipped_ = true;
         }
     }
+    if (cfg_.id == "zenonia3" && current_ui_status_ > 1) {
+        boot_title_skipped_ = true;
+    }
 
     arm_.call(fn_native_render_, arm_.jni_env_addr(), natives_cls_);
     ++frame_count_;
 
+    // Zenonia 3 Home Menu (status 2): Android renders Java buttons over a blank/green C++ canvas
+    if (cfg_.id == "zenonia3" && current_ui_status_ == 2) {
+        render_z3_home_menu();
+    }
+
     // Re-apply touch UI hiding on early frames in case game resets visibility on state transitions
     if (config_.hide_touch_ui && (frame_count_ == 1 || (frame_count_ % 30) == 0)) {
         apply_touch_ui_visibility();
+    }
+}
+
+void Nexus2Arm32Plugin::render_z3_home_menu() {
+    GLint vp[4] = {0, 0, 800, 480};
+    glGetIntegerv(GL_VIEWPORT, vp);
+    ui_begin_frame(vp[2], vp[3], 400.0f, 240.0f);
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+
+    PixelFont::draw_rect(0, 0, 400, 240, 0.05f, 0.08f, 0.14f, 1.0f);
+    PixelFont::draw_rect(0, 0, 400, 68, 0.09f, 0.14f, 0.24f, 1.0f);
+    PixelFont::draw_rect(0, 67, 400, 2, 0.25f, 0.72f, 1.00f, 0.9f);
+
+    PixelFont::draw_text_centered("ZENONIA 3", 200, 16, 3.2f, 0.96f, 0.98f, 1.0f);
+    PixelFont::draw_text_centered("THE MIDGARD STORY", 200, 46, 1.4f, 0.45f, 0.78f, 1.0f);
+
+    const char* items[3] = {"CONTINUE", "NEW GAME", "BACK TO COLLECTION"};
+    for (int i = 0; i < 3; ++i) {
+        float y = 92.0f + i * 40.0f;
+        bool sel = (i == home_menu_sel_);
+        PixelFont::draw_rect(86, y, 228, 30, sel ? 0.14f : 0.08f, sel ? 0.26f : 0.12f, sel ? 0.44f : 0.20f, 0.96f);
+        PixelFont::draw_border(86, y, 228, 30, sel ? 2.0f : 1.0f,
+                               sel ? 0.35f : 0.22f, sel ? 0.82f : 0.30f, sel ? 1.0f : 0.44f, 0.95f);
+        PixelFont::draw_text_centered(items[i], 200, y + 9.0f, 1.7f,
+                                      sel ? 1.0f : 0.78f, sel ? 1.0f : 0.84f, sel ? 1.0f : 0.92f);
+    }
+    ui_end_frame();
+}
+
+void Nexus2Arm32Plugin::activate_z3_home_item(int idx) {
+    if (idx == 2) {
+        wants_exit_ = true;
+    } else {
+        pending_macro_target_ = idx;
+        pending_macro_step_ = 0;
+        pending_macro_timer_ = 0;
     }
 }
 
@@ -437,6 +505,17 @@ void Nexus2Arm32Plugin::send_clet_event(int type, int p1, int p2) {
 }
 
 void Nexus2Arm32Plugin::on_pointer_down(int x, int y) {
+    if (cfg_.id == "zenonia3" && current_ui_status_ == 2) {
+        for (int i = 0; i < 3; ++i) {
+            float by = 92.0f + i * 40.0f;
+            if (x >= 86 && x <= 314 && y >= by && y <= by + 30.0f) {
+                home_menu_sel_ = i;
+                activate_z3_home_item(i);
+                return;
+            }
+        }
+        return;
+    }
     send_clet_event(kEventPointerDown, x, y);
 }
 
@@ -475,6 +554,14 @@ void Nexus2Arm32Plugin::on_key_event(SDL_Keycode key, bool down) {
 }
 
 void Nexus2Arm32Plugin::on_gamepad_button(SDL_GameControllerButton btn, bool down) {
+    if (cfg_.id == "zenonia3" && current_ui_status_ == 2) {
+        if (!down) return;
+        if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP) home_menu_sel_ = (home_menu_sel_ + 2) % 3;
+        else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN) home_menu_sel_ = (home_menu_sel_ + 1) % 3;
+        else if (btn == SDL_CONTROLLER_BUTTON_A) activate_z3_home_item(home_menu_sel_);
+        else if (btn == SDL_CONTROLLER_BUTTON_B) wants_exit_ = true;
+        return;
+    }
     int ev = down ? kEventKeyDown : kEventKeyUp;
     switch (btn) {
         case SDL_CONTROLLER_BUTTON_DPAD_UP:       send_clet_event(ev, kKeyUp, 0); break;

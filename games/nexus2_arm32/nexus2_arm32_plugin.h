@@ -34,6 +34,7 @@ public:
     int target_fps() const override { return target_fps_; }
     int touch_width() const override { return cfg_.logical_width; }
     int touch_height() const override { return cfg_.logical_height; }
+    bool wants_exit() const override { return wants_exit_; }
 
     bool init(const LaunchConfig& config, int logical_w, int logical_h) override;
     void render_frame() override;
@@ -57,6 +58,8 @@ private:
     void register_jni_callbacks();
     void apply_touch_ui_visibility();
     void send_clet_event(int type, int p1, int p2);
+    void render_z3_home_menu();
+    void activate_z3_home_item(int idx);
 
     Nexus2Arm32Config cfg_;
     LaunchConfig config_;
@@ -92,8 +95,13 @@ private:
     int target_fps_ = 20;
     int current_ui_status_ = -1;
     int pending_iap_item_ = -1;
+    int home_menu_sel_ = 0;
+    int pending_macro_target_ = -1;
+    int pending_macro_step_ = 0;
+    int pending_macro_timer_ = 0;
     uint32_t frame_count_ = 0;
     bool boot_title_skipped_ = false;
+    bool wants_exit_ = false;
     bool initialized_ = false;
 };
 

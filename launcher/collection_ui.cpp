@@ -346,14 +346,17 @@ LauncherSelection run_collection_launcher(SDL_Window* window,
         return idx >= 0 && idx < 4 && games[idx].apk_found && games[idx].playable;
     };
 
-    const float W = 1280.0f;
     const float H = 800.0f;
+    float W = 1280.0f;
     const float kSkew = 84.0f; // Diagonal slant across full screen height
     int frame_idx = 0;
     const bool dump_ui = (std::getenv("ZEN_DUMP_LAUNCHER") != nullptr);
 
     bool running = true;
     while (running) {
+        int win_w = 1280, win_h = 800;
+        SDL_GL_GetDrawableSize(window, &win_w, &win_h);
+        W = H * static_cast<float>(std::max(1, win_w)) / static_cast<float>(std::max(1, win_h));
         // Animate slice widths & focus smoothly
         float target_w[4];
         for (int i = 0; i < 4; ++i) {
@@ -484,9 +487,6 @@ LauncherSelection run_collection_launcher(SDL_Window* window,
                 }
             }
         }
-
-        int win_w = 1280, win_h = 800;
-        SDL_GL_GetDrawableSize(window, &win_w, &win_h);
 
         ui_begin_frame(win_w, win_h, W, H);
 
