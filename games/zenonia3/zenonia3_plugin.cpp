@@ -7,6 +7,7 @@
 #include <GL/gl.h>
 #include <cstdio>
 #include <cstring>
+#include <sys/mman.h>
 
 namespace zen {
 
@@ -234,6 +235,22 @@ bool Zenonia3Plugin::init(const LaunchConfig& cfg, int logical_w, int logical_h)
     // the title screen, menus, and HUD (HP/SP bars, minimap, quickslots) intact!
     if (cfg.hide_touch_ui) {
         elf_.patch_return_void("_ZN20GVUIPlayerController4DrawEv");
+    }
+
+    // Disable broken Java-overlay SYS menu items (OPTION, HELP, UI CUSTOMIZING) that freeze
+    // without Android Java activities, keeping SAVE (0) and MAIN MENU (4) fully functional.
+    if (void* fn_sys_ok = elf_.find_symbol("_ZN13CMvSystemMenu9OnPressOKEv")) {
+        auto* jt = reinterpret_cast<int32_t*>(reinterpret_cast<uintptr_t>(fn_sys_ok) + (0x2f05f8u - 0x1a2080u));
+        if (jt[1] == -1797039 && jt[2] == -1796874 && jt[3] == -1796624) {
+            uintptr_t page = reinterpret_cast<uintptr_t>(jt) & ~uintptr_t(0xFFF);
+            if (mprotect(reinterpret_cast<void*>(page), 4096, PROT_READ | PROT_WRITE) == 0) {
+                constexpr int32_t kEpilogueRel = -1796281; // 0x1a241b (clean return)
+                jt[1] = kEpilogueRel; // OPTION
+                jt[2] = kEpilogueRel; // HELP
+                jt[3] = kEpilogueRel; // UI CUSTOMIZING
+                std::fprintf(stderr, "[Zenonia3] Disabled SYS menu OPTION/HELP/UI CUSTOMIZING (prevents freeze)\n");
+            }
+        }
     }
 
     register_jni_callbacks();
