@@ -800,6 +800,10 @@ void gles1_reset_shader() {
     }
 }
 
+void shim_glFrustumf(GLfloat l, GLfloat r, GLfloat b, GLfloat t, GLfloat n, GLfloat f) {
+    glFrustum(l, r, b, t, n, f);
+}
+
 void* gles1_resolve_symbol(const char* name) {
     if (!name) return nullptr;
 
@@ -824,6 +828,7 @@ void* gles1_resolve_symbol(const char* name) {
     GL_SYM("glMatrixMode", glMatrixMode);
     GL_SYM("glNormalPointer", glNormalPointer);
     GL_SYM("glOrthof", shim_glOrthof);
+    GL_SYM("glFrustumf", shim_glFrustumf);
     GL_SYM("glTexCoordPointer", shim_glTexCoordPointer);
     GL_SYM("glTexEnvf", glTexEnvf);
     GL_SYM("glTexEnvi", glTexEnvi);
