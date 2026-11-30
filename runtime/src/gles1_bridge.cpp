@@ -88,10 +88,10 @@ uniform sampler2D uTex;
 uniform vec2 uTexSize;
 varying vec2 vUV;
 void main() {
-    vec2 texel = vUV * uTexSize;
+    vec2 texel = vUV * uTexSize - 0.5;
     vec2 f = fract(texel);
-    vec2 sharpness = clamp((f - 0.5) * 4.0 + 0.5, 0.0, 1.0);
-    vec2 uv = (floor(texel) + sharpness) / uTexSize;
+    vec2 sharpness = clamp((f - 0.5) * 8.0 + 0.5, 0.0, 1.0);
+    vec2 uv = (floor(texel) + sharpness + 0.5) / uTexSize;
     gl_FragColor = texture2D(uTex, uv);
 }
 )GLSL";
@@ -408,11 +408,11 @@ uniform sampler2D uTex;
 uniform vec2 uTexSize;
 varying vec2 vTexCoord;
 void main() {
-    vec2 texel = vTexCoord * uTexSize;
+    vec2 texel = vTexCoord * uTexSize - 0.5;
     vec2 f = fract(texel);
-    // Sharp bilinear warp: crisp pixel centers, smooth anti-aliased transitions at pixel edges
-    vec2 sharpness = clamp((f - 0.5) * 4.0 + 0.5, 0.0, 1.0);
-    vec2 uv = (floor(texel) + sharpness) / uTexSize;
+    // Sharp bilinear warp: exact texel centers, thin anti-aliased edge transition
+    vec2 sharpness = clamp((f - 0.5) * 8.0 + 0.5, 0.0, 1.0);
+    vec2 uv = (floor(texel) + sharpness + 0.5) / uTexSize;
     gl_FragColor = texture2D(uTex, uv);
 }
 )GLSL";
