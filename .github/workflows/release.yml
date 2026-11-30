@@ -1,0 +1,155 @@
+name: Build & Release (Linux / Steam Deck + Android)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-steamdeck:
+    name: Linux / Steam Deck (32-bit x86)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install 32-bit x86 build dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build pkg-config gcc-multilib g++-multilib \
+            libsdl2-dev:i386 libgl-dev:i386 zlib1g-dev:i386
+
+      - name: Build 32-bit Unicorn ARM32 JIT
+        run: |
+          git clone --depth 1 --branch 2.0.1.post1 https://github.com/unicorn-engine/unicorn.git ~/unicorn-src
+          printf '#!/bin/sh\nexec gcc -m32 "$@"\n' > ~/gcc32
+          chmod +x ~/gcc32
+          cmake -S ~/unicorn-src -B ~/unicorn-build32 -G Ninja \
+            -DCMAKE_C_COMPILER=$HOME/gcc32 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DUNICORN_ARCH=arm \
+            -DUNICORN_BUILD_TESTS=OFF \
+            -DUNICORN_INSTALL=OFF \
+            -DBUILD_SHARED_LIBS=OFF
+          cmake --build ~/unicorn-build32 -j
+
+      - name: Build zen-revival (Linux / Steam Deck)
+        run: |
+          PKG_CONFIG_PATH=/usr/lib/i386-linux-gnu/pkgconfig \
+          cmake -S . -B build-linux-x86 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DZEN_UNICORN_INCLUDE_DIR=$HOME/unicorn-src/include \
+            -DZEN_UNICORN_LIB=$HOME/unicorn-build32/libunicorn.a
+          cmake --build build-linux-x86 -j
+
+      - name: Package Linux / Steam Deck release archive
+        run: |
+          mkdir -p dist/zen-revival-linux-steamdeck
+          cp build-linux-x86/zen-revival dist/zen-revival-linux-steamdeck/
+          cp README.md dist/zen-revival-linux-steamdeck/
+          cat <<'EOF' > dist/zen-revival-linux-steamdeck/launch-zenonia.sh
+          #!/usr/bin/env bash
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          exec "$DIR/zen-revival" --fullscreen "$@"
+          EOF
+          chmod +x dist/zen-revival-linux-steamdeck/zen-revival dist/zen-revival-linux-steamdeck/launch-zenonia.sh
+          tar -czf zen-revival-linux-x86-steamdeck.tar.gz -C dist zen-revival-linux-steamdeck
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zen-revival-linux-steamdeck
+          path: zen-revival-linux-x86-steamdeck.tar.gz
+
+  build-android:
+    name: Android (arm64-v8a APK)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install build tools & fetch Android NDK r26d + SDL2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build unzip curl python3
+          mkdir -p ~/android-deps && cd ~/android-deps
+          curl -fsSL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r26d-linux.zip
+          unzip -q ndk.zip && rm ndk.zip
+          curl -fsSL -o sdl2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.30.11/SDL2-2.30.11.tar.gz
+          tar -xzf sdl2.tar.gz && rm sdl2.tar.gz
+
+      - name: Build arm64-v8a Unicorn ARM32 JIT
+        run: |
+          git clone --depth 1 --branch 2.0.1.post1 https://github.com/unicorn-engine/unicorn.git ~/unicorn-src
+          cmake -S ~/unicorn-src -B ~/unicorn-build-android-arm64 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$HOME/android-deps/android-ndk-r26d/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DUNICORN_ARCH=arm \
+            -DUNICORN_BUILD_TESTS=OFF \
+            -DUNICORN_INSTALL=OFF \
+            -DBUILD_SHARED_LIBS=OFF
+          cmake --build ~/unicorn-build-android-arm64 -j
+
+      - name: Build arm64-v8a SDL2
+        run: |
+          cmake -S ~/android-deps/SDL2-2.30.11 -B ~/sdl2-build-android-arm64 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$HOME/android-deps/android-ndk-r26d/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=ON \
+            -DSDL_STATIC=OFF \
+            -DSDL_TEST=OFF
+          cmake --build ~/sdl2-build-android-arm64 -j
+
+      - name: Build arm64-v8a libmain.so
+        run: |
+          cmake -S . -B build-android-arm64 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$HOME/android-deps/android-ndk-r26d/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-android-arm64 -j
+
+      - name: Package & sign zen-revival-android-arm64.apk
+        run: |
+          chmod +x android/build_apk.sh
+          ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}" \
+          ANDROID_NDK_HOME="$HOME/android-deps/android-ndk-r26d" \
+          OUT_APK="zen-revival-android-arm64.apk" \
+          ./android/build_apk.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zen-revival-android
+          path: zen-revival-android-arm64.apk
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux-steamdeck, build-android]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/zen-revival-linux-x86-steamdeck.tar.gz
+            artifacts/zen-revival-android-arm64.apk

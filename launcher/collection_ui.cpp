@@ -5,9 +5,9 @@
 
 #include "collection_ui.h"
 #include "zen/apk_vfs.h"
+#include "zen/gl_ui.h"
 #include "zen/pixel_font.h"
 
-#include <GL/gl.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -162,31 +162,33 @@ std::vector<GameEntry> discover_games(const std::string& apks_dir) {
     return games;
 }
 
-// Draws a textured diagonal parallelogram slice clipped cleanly with stencil/geometry!
+// Draws a textured diagonal parallelogram slice clipped cleanly with geometry!
 void draw_diagonal_slice(float x_top_l, float x_top_r, float x_bot_l, float x_bot_r,
                          float h, const SliceArt& art,
                          float accent_r, float accent_g, float accent_b,
                          float focus, bool is_selected) {
     // 1. Background rich vertical gradient inside the parallelogram
     float bg_mul = 0.22f + 0.28f * focus;
-    glDisable(GL_TEXTURE_2D);
-    glBegin(GL_QUADS);
-    glColor4f(accent_r * bg_mul * 0.45f, accent_g * bg_mul * 0.45f, accent_b * bg_mul * 0.55f, 1.0f);
-    glVertex2f(x_top_l, 0.0f);
-    glVertex2f(x_top_r, 0.0f);
-    glColor4f(0.04f, 0.05f, 0.08f, 1.0f);
-    glVertex2f(x_bot_r, h);
-    glVertex2f(x_bot_l, h);
-    glEnd();
+    float tr = accent_r * bg_mul * 0.45f;
+    float tg = accent_g * bg_mul * 0.45f;
+    float tb = accent_b * bg_mul * 0.55f;
+    {
+        UiVertex v[4] = {
+            {x_top_l, 0.0f, 0, 0, tr,    tg,    tb,    1.0f},
+            {x_top_r, 0.0f, 0, 0, tr,    tg,    tb,    1.0f},
+            {x_bot_r, h,    0, 0, 0.04f, 0.05f, 0.08f, 1.0f},
+            {x_bot_l, h,    0, 0, 0.04f, 0.05f, 0.08f, 1.0f},
+        };
+        ui_draw_quad(v, 0);
+    }
 
     // 2. Full-bleed key artwork mapped cleanly onto the diagonal slice
     if (art.tex != 0 && art.w > 0 && art.h > 0 && !art.is_icon) {
         float img_aspect = static_cast<float>(art.w) / static_cast<float>(art.h);
-        // Compute UV coordinates so the image fills full height without distortion, centered in the slice
         float cx_top = 0.5f * (x_top_l + x_top_r);
         float cx_bot = 0.5f * (x_bot_l + x_bot_r);
         float slice_cx = 0.5f * (cx_top + cx_bot);
-        float zoom = 1.0f + 0.06f * focus; // Subtle hero zoom when selected
+        float zoom = 1.0f + 0.06f * focus;
         float full_w = h * img_aspect * zoom;
 
         auto x_to_u = [&](float x) -> float {
@@ -196,47 +198,41 @@ void draw_diagonal_slice(float x_top_l, float x_top_r, float x_bot_l, float x_bo
         float v_pad = (1.0f - 1.0f / zoom) * 0.5f;
         float v_top = v_pad;
         float v_bot = 1.0f - v_pad;
-
         float bright = 0.44f + 0.56f * focus;
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, art.tex);
-        glColor4f(bright, bright, bright, 1.0f);
-        glBegin(GL_QUADS);
-        glTexCoord2f(x_to_u(x_top_l), v_top); glVertex2f(x_top_l, 0.0f);
-        glTexCoord2f(x_to_u(x_top_r), v_top); glVertex2f(x_top_r, 0.0f);
-        glTexCoord2f(x_to_u(x_bot_r), v_bot); glVertex2f(x_bot_r, h);
-        glTexCoord2f(x_to_u(x_bot_l), v_bot); glVertex2f(x_bot_l, h);
-        glEnd();
-        glDisable(GL_TEXTURE_2D);
+
+        UiVertex v[4] = {
+            {x_top_l, 0.0f, x_to_u(x_top_l), v_top, bright, bright, bright, 1.0f},
+            {x_top_r, 0.0f, x_to_u(x_top_r), v_top, bright, bright, bright, 1.0f},
+            {x_bot_r, h,    x_to_u(x_bot_r), v_bot, bright, bright, bright, 1.0f},
+            {x_bot_l, h,    x_to_u(x_bot_l), v_bot, bright, bright, bright, 1.0f},
+        };
+        ui_draw_quad(v, art.tex);
     } else if (art.tex != 0 && art.is_icon) {
-        // Stylized atmospheric rays + centered HD emblem for Zenonia 4
         float cx = 0.25f * (x_top_l + x_top_r + x_bot_l + x_bot_r);
         float cy = h * 0.44f;
         float sz = (170.0f + 44.0f * focus);
         float bright = 0.55f + 0.45f * focus;
 
-        // Soft radial-like accent glow quad behind emblem (strictly clipped to the diagonal slice)
         float gl_l = x_top_l + (x_bot_l - x_top_l) * 0.65f;
         float gl_r = x_top_r + (x_bot_r - x_top_r) * 0.65f;
-        glBegin(GL_QUADS);
-        glColor4f(accent_r * 0.35f * bright, accent_g * 0.35f * bright, accent_b * 0.35f * bright, 0.0f);
-        glVertex2f(x_top_l, 0.0f);
-        glVertex2f(x_top_r, 0.0f);
-        glColor4f(accent_r * 0.25f * bright, accent_g * 0.25f * bright, accent_b * 0.25f * bright, 0.55f);
-        glVertex2f(gl_r, h * 0.65f);
-        glVertex2f(gl_l, h * 0.65f);
-        glEnd();
-
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, art.tex);
-        glColor4f(bright, bright, bright, 1.0f);
-        glBegin(GL_QUADS);
-        glTexCoord2f(0.0f, 0.0f); glVertex2f(cx - sz * 0.5f, cy - sz * 0.5f);
-        glTexCoord2f(1.0f, 0.0f); glVertex2f(cx + sz * 0.5f, cy - sz * 0.5f);
-        glTexCoord2f(1.0f, 1.0f); glVertex2f(cx + sz * 0.5f, cy + sz * 0.5f);
-        glTexCoord2f(0.0f, 1.0f); glVertex2f(cx - sz * 0.5f, cy + sz * 0.5f);
-        glEnd();
-        glDisable(GL_TEXTURE_2D);
+        {
+            UiVertex v[4] = {
+                {x_top_l, 0.0f,     0, 0, accent_r * 0.35f * bright, accent_g * 0.35f * bright, accent_b * 0.35f * bright, 0.0f},
+                {x_top_r, 0.0f,     0, 0, accent_r * 0.35f * bright, accent_g * 0.35f * bright, accent_b * 0.35f * bright, 0.0f},
+                {gl_r,    h * 0.65f, 0, 0, accent_r * 0.25f * bright, accent_g * 0.25f * bright, accent_b * 0.25f * bright, 0.55f},
+                {gl_l,    h * 0.65f, 0, 0, accent_r * 0.25f * bright, accent_g * 0.25f * bright, accent_b * 0.25f * bright, 0.55f},
+            };
+            ui_draw_quad(v, 0);
+        }
+        {
+            UiVertex v[4] = {
+                {cx - sz * 0.5f, cy - sz * 0.5f, 0.0f, 0.0f, bright, bright, bright, 1.0f},
+                {cx + sz * 0.5f, cy - sz * 0.5f, 1.0f, 0.0f, bright, bright, bright, 1.0f},
+                {cx + sz * 0.5f, cy + sz * 0.5f, 1.0f, 1.0f, bright, bright, bright, 1.0f},
+                {cx - sz * 0.5f, cy + sz * 0.5f, 0.0f, 1.0f, bright, bright, bright, 1.0f},
+            };
+            ui_draw_quad(v, art.tex);
+        }
     }
 
     // 3. Smooth bottom dark vignette so title text pops cleanly
@@ -244,38 +240,37 @@ void draw_diagonal_slice(float x_top_l, float x_top_r, float x_bot_l, float x_bo
     auto lerp_x = [&](float xt, float xb, float t) { return xt + (xb - xt) * t; };
     float vl = lerp_x(x_top_l, x_bot_l, 0.58f);
     float vr = lerp_x(x_top_r, x_bot_r, 0.58f);
-    glBegin(GL_QUADS);
-    glColor4f(0.02f, 0.03f, 0.05f, 0.0f);
-    glVertex2f(vl, vig_y);
-    glVertex2f(vr, vig_y);
-    glColor4f(0.02f, 0.03f, 0.05f, 0.92f);
-    glVertex2f(x_bot_r, h);
-    glVertex2f(x_bot_l, h);
-    glEnd();
+    {
+        UiVertex v[4] = {
+            {vl,      vig_y, 0, 0, 0.02f, 0.03f, 0.05f, 0.0f},
+            {vr,      vig_y, 0, 0, 0.02f, 0.03f, 0.05f, 0.0f},
+            {x_bot_r, h,     0, 0, 0.02f, 0.03f, 0.05f, 0.92f},
+            {x_bot_l, h,     0, 0, 0.02f, 0.03f, 0.05f, 0.92f},
+        };
+        ui_draw_quad(v, 0);
+    }
 
     // 4. Subtle top edge accent glow on the selected slice
     if (is_selected) {
-        glBegin(GL_QUADS);
-        glColor4f(accent_r, accent_g, accent_b, 0.85f);
-        glVertex2f(x_top_l, 0.0f);
-        glVertex2f(x_top_r, 0.0f);
-        glColor4f(accent_r, accent_g, accent_b, 0.0f);
-        glVertex2f(lerp_x(x_top_r, x_bot_r, 0.025f), h * 0.025f);
-        glVertex2f(lerp_x(x_top_l, x_bot_l, 0.025f), h * 0.025f);
-        glEnd();
+        UiVertex v[4] = {
+            {x_top_l,                        0.0f,      0, 0, accent_r, accent_g, accent_b, 0.85f},
+            {x_top_r,                        0.0f,      0, 0, accent_r, accent_g, accent_b, 0.85f},
+            {lerp_x(x_top_r, x_bot_r, 0.025f), h * 0.025f, 0, 0, accent_r, accent_g, accent_b, 0.0f},
+            {lerp_x(x_top_l, x_bot_l, 0.025f), h * 0.025f, 0, 0, accent_r, accent_g, accent_b, 0.0f},
+        };
+        ui_draw_quad(v, 0);
     }
 }
 
 void draw_diagonal_divider(float x_top, float x_bot, float h, float half_w,
                            float r, float g, float b, float a) {
-    glDisable(GL_TEXTURE_2D);
-    glColor4f(r, g, b, a);
-    glBegin(GL_QUADS);
-    glVertex2f(x_top - half_w, 0.0f);
-    glVertex2f(x_top + half_w, 0.0f);
-    glVertex2f(x_bot + half_w, h);
-    glVertex2f(x_bot - half_w, h);
-    glEnd();
+    UiVertex v[4] = {
+        {x_top - half_w, 0.0f, 0, 0, r, g, b, a},
+        {x_top + half_w, 0.0f, 0, 0, r, g, b, a},
+        {x_bot + half_w, h,    0, 0, r, g, b, a},
+        {x_bot - half_w, h,    0, 0, r, g, b, a},
+    };
+    ui_draw_quad(v, 0);
 }
 
 } // namespace
@@ -470,27 +465,30 @@ LauncherSelection run_collection_launcher(SDL_Window* window,
                         break;
                     }
                 }
+            } else if (ev.type == SDL_FINGERDOWN) {
+                float mx = ev.tfinger.x * W;
+                float my = ev.tfinger.y * H;
+                float mx_top = mx + (my / H) * kSkew;
+                for (int i = 0; i < 4; ++i) {
+                    if (mx_top >= top_x[i] && mx_top < top_x[i + 1]) {
+                        if (selected == i && try_launch(i)) {
+                            LaunchConfig cfg = shared_cfg;
+                            cfg.apk_path = games[i].apk_path;
+                            cfg.save_dir = saves_root + "/" + games[i].id;
+                            cleanup_arts();
+                            return LauncherSelection{false, games[i].id, cfg};
+                        }
+                        selected = i;
+                        break;
+                    }
+                }
             }
         }
 
         int win_w = 1280, win_h = 800;
         SDL_GL_GetDrawableSize(window, &win_w, &win_h);
 
-        glViewport(0, 0, win_w, win_h);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_CULL_FACE);
-        glDisable(GL_TEXTURE_2D);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-        glClearColor(0.03f, 0.04f, 0.06f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-
-        glMatrixMode(GL_PROJECTION);
-        glLoadIdentity();
-        glOrtho(0.0, W, H, 0.0, -1.0, 1.0);
-        glMatrixMode(GL_MODELVIEW);
-        glLoadIdentity();
+        ui_begin_frame(win_w, win_h, W, H);
 
         // Draw all 4 full-bleed diagonal slices
         for (int i = 0; i < 4; ++i) {
@@ -543,25 +541,25 @@ LauncherSelection run_collection_launcher(SDL_Window* window,
                 float x0 = cx - lw * 0.5f;
                 float y0 = y_label - lh * 0.5f;
 
-                glEnable(GL_TEXTURE_2D);
-                glBindTexture(GL_TEXTURE_2D, logos[i].tex);
                 // Soft dark drop shadow behind logo for crisp readability
-                glColor4f(0.0f, 0.0f, 0.0f, 0.65f);
-                glBegin(GL_QUADS);
-                glTexCoord2f(0.0f, 0.0f); glVertex2f(x0 + 3.0f, y0 + 4.0f);
-                glTexCoord2f(1.0f, 0.0f); glVertex2f(x0 + lw + 3.0f, y0 + 4.0f);
-                glTexCoord2f(1.0f, 1.0f); glVertex2f(x0 + lw + 3.0f, y0 + lh + 4.0f);
-                glTexCoord2f(0.0f, 1.0f); glVertex2f(x0 + 3.0f, y0 + lh + 4.0f);
-                glEnd();
-
-                glColor4f(b, b, b, 1.0f);
-                glBegin(GL_QUADS);
-                glTexCoord2f(0.0f, 0.0f); glVertex2f(x0, y0);
-                glTexCoord2f(1.0f, 0.0f); glVertex2f(x0 + lw, y0);
-                glTexCoord2f(1.0f, 1.0f); glVertex2f(x0 + lw, y0 + lh);
-                glTexCoord2f(0.0f, 1.0f); glVertex2f(x0, y0 + lh);
-                glEnd();
-                glDisable(GL_TEXTURE_2D);
+                {
+                    UiVertex sv[4] = {
+                        {x0 + 3.0f,      y0 + 4.0f,      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.65f},
+                        {x0 + lw + 3.0f, y0 + 4.0f,      1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.65f},
+                        {x0 + lw + 3.0f, y0 + lh + 4.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.65f},
+                        {x0 + 3.0f,      y0 + lh + 4.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.65f},
+                    };
+                    ui_draw_quad(sv, logos[i].tex);
+                }
+                {
+                    UiVertex lv[4] = {
+                        {x0,      y0,      0.0f, 0.0f, b, b, b, 1.0f},
+                        {x0 + lw, y0,      1.0f, 0.0f, b, b, b, 1.0f},
+                        {x0 + lw, y0 + lh, 1.0f, 1.0f, b, b, b, 1.0f},
+                        {x0,      y0 + lh, 0.0f, 1.0f, b, b, b, 1.0f},
+                    };
+                    ui_draw_quad(lv, logos[i].tex);
+                }
             } else {
                 float num_scale = 4.2f + 1.0f * focus[i];
                 PixelFont::draw_text_centered(roman[i], cx + 2.0f, y_label - 34.0f + 2.0f, num_scale, 0.0f, 0.0f, 0.0f, 0.85f);
@@ -601,6 +599,7 @@ LauncherSelection run_collection_launcher(SDL_Window* window,
         }
         ++frame_idx;
 
+        ui_end_frame();
         SDL_GL_SwapWindow(window);
         SDL_Delay(16);
     }

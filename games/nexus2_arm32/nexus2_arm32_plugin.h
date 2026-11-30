@@ -50,6 +50,8 @@ public:
 
     static std::unique_ptr<Nexus2Arm32Plugin> create_zenonia1();
     static std::unique_ptr<Nexus2Arm32Plugin> create_zenonia2();
+    static std::unique_ptr<Nexus2Arm32Plugin> create_zenonia3();
+    static std::unique_ptr<Nexus2Arm32Plugin> create_zenonia4();
 
 private:
     void register_jni_callbacks();
@@ -67,6 +69,8 @@ private:
     // Exported ARM32 JNI function addresses
     uint32_t fn_init_global_ref_ = 0;
     uint32_t fn_native_init_ = 0;
+    uint32_t fn_native_init_buf_ = 0;
+    uint32_t fn_native_init_dev_ = 0;
     uint32_t fn_native_resize_ = 0;
     uint32_t fn_native_render_ = 0;
     uint32_t fn_handle_clet_event_ = 0;

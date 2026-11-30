@@ -1,7 +1,11 @@
 #include "zen/arm32_runtime.h"
 #include "zen/gles1_bridge.h"
 
+#ifdef __ANDROID__
+#include <GLES2/gl2.h>
+#else
 #include <GL/gl.h>
+#endif
 #include <unicorn/unicorn.h>
 
 #include <algorithm>
@@ -209,12 +213,12 @@ struct BionicArmStat {
     int64_t st_size;
     uint32_t st_blksize;
     uint64_t st_blocks;
-    uint32_t st_atime_sec;
-    uint32_t st_atime_nsec;
-    uint32_t st_mtime_sec;
-    uint32_t st_mtime_nsec;
-    uint32_t st_ctime_sec;
-    uint32_t st_ctime_nsec;
+    uint32_t bionic_atime;
+    uint32_t bionic_atime_nsec;
+    uint32_t bionic_mtime;
+    uint32_t bionic_mtime_nsec;
+    uint32_t bionic_ctime;
+    uint32_t bionic_ctime_nsec;
     uint64_t st_ino;
 } __attribute__((packed));
 
@@ -1036,7 +1040,7 @@ uint32_t Arm32Runtime::resolve_import(const char* name) {
                 out->st_size = st.st_size;
                 out->st_blksize = static_cast<uint32_t>(st.st_blksize);
                 out->st_blocks = static_cast<uint64_t>(st.st_blocks);
-                out->st_mtime_sec = static_cast<uint32_t>(st.st_mtim.tv_sec);
+                out->bionic_mtime = static_cast<uint32_t>(st.st_mtim.tv_sec);
                 out->st_ino = st.st_ino;
             }
             rt.reg_write(UC_ARM_REG_R0, static_cast<uint32_t>(rc));
@@ -1079,14 +1083,84 @@ uint32_t Arm32Runtime::resolve_import(const char* name) {
         });
     }
 
+    // Extra AEABI / libc / pthread shims for Zenonia 3 & 4 ARM32
+    if (std::strcmp(name, "__aeabi_memclr") == 0 || std::strcmp(name, "__aeabi_memclr4") == 0 ||
+        std::strcmp(name, "__aeabi_memclr8") == 0) {
+        return reg([](Arm32Runtime& rt) {
+            void* dst = rt.guest_to_host(rt.reg_read(UC_ARM_REG_R0));
+            uint32_t n = rt.reg_read(UC_ARM_REG_R1);
+            if (dst && n) std::memset(dst, 0, n);
+        });
+    }
+    if (std::strcmp(name, "__aeabi_memcpy") == 0 || std::strcmp(name, "__aeabi_memcpy4") == 0 ||
+        std::strcmp(name, "__aeabi_memcpy8") == 0) {
+        return reg([](Arm32Runtime& rt) {
+            void* dst = rt.guest_to_host(rt.reg_read(UC_ARM_REG_R0));
+            const void* src = rt.guest_to_host(rt.reg_read(UC_ARM_REG_R1));
+            uint32_t n = rt.reg_read(UC_ARM_REG_R2);
+            if (dst && src && n) std::memcpy(dst, src, n);
+        });
+    }
+    if (std::strcmp(name, "__aeabi_memmove") == 0 || std::strcmp(name, "__aeabi_memmove4") == 0) {
+        return reg([](Arm32Runtime& rt) {
+            void* dst = rt.guest_to_host(rt.reg_read(UC_ARM_REG_R0));
+            const void* src = rt.guest_to_host(rt.reg_read(UC_ARM_REG_R1));
+            uint32_t n = rt.reg_read(UC_ARM_REG_R2);
+            if (dst && src && n) std::memmove(dst, src, n);
+        });
+    }
+    if (std::strcmp(name, "__aeabi_memset") == 0 || std::strcmp(name, "__aeabi_memset4") == 0) {
+        return reg([](Arm32Runtime& rt) {
+            void* dst = rt.guest_to_host(rt.reg_read(UC_ARM_REG_R0));
+            uint32_t n = rt.reg_read(UC_ARM_REG_R1);
+            int c = static_cast<int>(rt.reg_read(UC_ARM_REG_R2) & 0xFFu);
+            if (dst && n) std::memset(dst, c, n);
+        });
+    }
+    if (std::strcmp(name, "__cxa_guard_acquire") == 0) {
+        return reg([](Arm32Runtime& rt) {
+            auto* g = static_cast<uint8_t*>(rt.guest_to_host(rt.reg_read(UC_ARM_REG_R0)));
+            rt.reg_write(UC_ARM_REG_R0, (g && *g == 0) ? 1u : 0u);
+        });
+    }
+    if (std::strcmp(name, "__cxa_guard_release") == 0) {
+        return reg([](Arm32Runtime& rt) {
+            auto* g = static_cast<uint8_t*>(rt.guest_to_host(rt.reg_read(UC_ARM_REG_R0)));
+            if (g) *g = 1;
+        });
+    }
+    if (std::strcmp(name, "pthread_mutex_lock") == 0 || std::strcmp(name, "pthread_mutex_unlock") == 0 ||
+        std::strcmp(name, "pthread_key_create") == 0 || std::strcmp(name, "pthread_key_delete") == 0 ||
+        std::strcmp(name, "pthread_setspecific") == 0 || std::strcmp(name, "pthread_getspecific") == 0 ||
+        std::strcmp(name, "pthread_create") == 0 || std::strcmp(name, "__gnu_Unwind_Find_exidx") == 0 ||
+        std::strcmp(name, "__google_potentially_blocking_region_begin") == 0 ||
+        std::strcmp(name, "__google_potentially_blocking_region_end") == 0) {
+        return reg([](Arm32Runtime& rt) { rt.reg_write(UC_ARM_REG_R0, 0); });
+    }
+    if (std::strcmp(name, "ceilf") == 0) {
+        return reg([](Arm32Runtime& rt) {
+            float v = std::ceil(bits_to_float(rt.reg_read(UC_ARM_REG_R0)));
+            uint32_t bits = 0;
+            std::memcpy(&bits, &v, 4);
+            rt.reg_write(UC_ARM_REG_R0, bits);
+        });
+    }
+    if (std::strcmp(name, "fflush") == 0 || std::strcmp(name, "fputc") == 0 ||
+        std::strcmp(name, "fputs") == 0 || std::strcmp(name, "putchar") == 0) {
+        return reg([](Arm32Runtime& rt) { rt.reg_write(UC_ARM_REG_R0, 0); });
+    }
+
     // Offline-safe sockets
     if (std::strcmp(name, "socket") == 0 || std::strcmp(name, "connect") == 0 ||
         std::strcmp(name, "send") == 0 || std::strcmp(name, "recv") == 0 ||
+        std::strcmp(name, "sendto") == 0 || std::strcmp(name, "recvfrom") == 0 ||
+        std::strcmp(name, "select") == 0 || std::strcmp(name, "fcntl") == 0 ||
+        std::strcmp(name, "close") == 0 ||
         std::strcmp(name, "shutdown") == 0 || std::strcmp(name, "inet_addr") == 0) {
         return reg([](Arm32Runtime& rt) { rt.reg_write(UC_ARM_REG_R0, static_cast<uint32_t>(-1)); });
     }
 
-    // OpenGL ES 1.1 -> gles1_bridge (zero-copy pointer translation!)
+    // OpenGL ES 1.1 -> gles1_bridge (zero-copy pointer translation, works on Desktop GL & Android GLES2!)
     if (std::strcmp(name, "glActiveTexture") == 0) {
         return reg([](Arm32Runtime& rt) {
             auto fn = reinterpret_cast<void (*)(GLenum)>(gles1_resolve_symbol("glActiveTexture"));
@@ -1094,89 +1168,124 @@ uint32_t Arm32Runtime::resolve_import(const char* name) {
         });
     }
     if (std::strcmp(name, "glBindTexture") == 0) {
-        return reg([](Arm32Runtime& rt) { glBindTexture(rt.reg_read(UC_ARM_REG_R0), rt.reg_read(UC_ARM_REG_R1)); });
+        return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(GLenum, GLuint)>(gles1_resolve_symbol("glBindTexture"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0), rt.reg_read(UC_ARM_REG_R1));
+        });
     }
     if (std::strcmp(name, "glClear") == 0) {
-        return reg([](Arm32Runtime& rt) { glClear(rt.reg_read(UC_ARM_REG_R0)); });
+        return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(GLbitfield)>(gles1_resolve_symbol("glClear"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0));
+        });
     }
     if (std::strcmp(name, "glClearColorx") == 0) {
         return reg([](Arm32Runtime& rt) {
-            glClearColor(fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R0))),
-                         fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R1))),
-                         fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R2))),
-                         fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R3))));
+            auto fn = reinterpret_cast<void (*)(GLfloat, GLfloat, GLfloat, GLfloat)>(gles1_resolve_symbol("glClearColor"));
+            if (fn) fn(fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R0))),
+                       fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R1))),
+                       fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R2))),
+                       fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R3))));
         });
     }
     if (std::strcmp(name, "glDisable") == 0) {
-        return reg([](Arm32Runtime& rt) { glDisable(rt.reg_read(UC_ARM_REG_R0)); });
+        return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(GLenum)>(gles1_resolve_symbol("glDisable"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0));
+        });
     }
     if (std::strcmp(name, "glDisableClientState") == 0) {
-        return reg([](Arm32Runtime& rt) { glDisableClientState(rt.reg_read(UC_ARM_REG_R0)); });
+        return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(GLenum)>(gles1_resolve_symbol("glDisableClientState"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0));
+        });
     }
     if (std::strcmp(name, "glEnable") == 0) {
-        return reg([](Arm32Runtime& rt) { glEnable(rt.reg_read(UC_ARM_REG_R0)); });
+        return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(GLenum)>(gles1_resolve_symbol("glEnable"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0));
+        });
     }
     if (std::strcmp(name, "glEnableClientState") == 0) {
-        return reg([](Arm32Runtime& rt) { glEnableClientState(rt.reg_read(UC_ARM_REG_R0)); });
+        return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(GLenum)>(gles1_resolve_symbol("glEnableClientState"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0));
+        });
     }
     if (std::strcmp(name, "glGenTextures") == 0) {
         return reg([](Arm32Runtime& rt) {
-            glGenTextures(static_cast<GLsizei>(rt.reg_read(UC_ARM_REG_R0)),
-                          static_cast<GLuint*>(rt.guest_to_host(rt.reg_read(UC_ARM_REG_R1))));
+            auto fn = reinterpret_cast<void (*)(GLsizei, GLuint*)>(gles1_resolve_symbol("glGenTextures"));
+            if (fn) fn(static_cast<GLsizei>(rt.reg_read(UC_ARM_REG_R0)),
+                       static_cast<GLuint*>(rt.guest_to_host(rt.reg_read(UC_ARM_REG_R1))));
         });
     }
     if (std::strcmp(name, "glHint") == 0) {
-        return reg([](Arm32Runtime& rt) { glHint(rt.reg_read(UC_ARM_REG_R0), rt.reg_read(UC_ARM_REG_R1)); });
+        return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(GLenum, GLenum)>(gles1_resolve_symbol("glHint"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0), rt.reg_read(UC_ARM_REG_R1));
+        });
     }
     if (std::strcmp(name, "glLoadIdentity") == 0) {
-        return reg([](Arm32Runtime&) { glLoadIdentity(); });
+        return reg([](Arm32Runtime&) {
+            auto fn = reinterpret_cast<void (*)()>(gles1_resolve_symbol("glLoadIdentity"));
+            if (fn) fn();
+        });
     }
     if (std::strcmp(name, "glMatrixMode") == 0) {
-        return reg([](Arm32Runtime& rt) { glMatrixMode(rt.reg_read(UC_ARM_REG_R0)); });
+        return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(GLenum)>(gles1_resolve_symbol("glMatrixMode"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0));
+        });
     }
     if (std::strcmp(name, "glOrthof") == 0) {
         return reg([](Arm32Runtime& rt) {
-            glOrtho(bits_to_float(rt.reg_read(UC_ARM_REG_R0)), bits_to_float(rt.reg_read(UC_ARM_REG_R1)),
-                    bits_to_float(rt.reg_read(UC_ARM_REG_R2)), bits_to_float(rt.reg_read(UC_ARM_REG_R3)),
-                    bits_to_float(rt.stack_arg(0)), bits_to_float(rt.stack_arg(1)));
+            auto fn = reinterpret_cast<void (*)(GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat)>(gles1_resolve_symbol("glOrthof"));
+            if (fn) fn(bits_to_float(rt.reg_read(UC_ARM_REG_R0)), bits_to_float(rt.reg_read(UC_ARM_REG_R1)),
+                       bits_to_float(rt.reg_read(UC_ARM_REG_R2)), bits_to_float(rt.reg_read(UC_ARM_REG_R3)),
+                       bits_to_float(rt.stack_arg(0)), bits_to_float(rt.stack_arg(1)));
         });
     }
     if (std::strcmp(name, "glFrustumx") == 0) {
         return reg([](Arm32Runtime& rt) {
-            glFrustum(fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R0))),
-                      fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R1))),
-                      fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R2))),
-                      fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R3))),
-                      fixed_to_float(static_cast<int32_t>(rt.stack_arg(0))),
-                      fixed_to_float(static_cast<int32_t>(rt.stack_arg(1))));
+            auto fn = reinterpret_cast<void (*)(GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat)>(gles1_resolve_symbol("glFrustumf"));
+            if (fn) fn(fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R0))),
+                       fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R1))),
+                       fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R2))),
+                       fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R3))),
+                       fixed_to_float(static_cast<int32_t>(rt.stack_arg(0))),
+                       fixed_to_float(static_cast<int32_t>(rt.stack_arg(1))));
         });
     }
     if (std::strcmp(name, "glTranslatex") == 0) {
         return reg([](Arm32Runtime& rt) {
-            glTranslatef(fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R0))),
-                         fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R1))),
-                         fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R2))));
+            auto fn = reinterpret_cast<void (*)(GLfloat, GLfloat, GLfloat)>(gles1_resolve_symbol("glTranslatef"));
+            if (fn) fn(fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R0))),
+                       fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R1))),
+                       fixed_to_float(static_cast<int32_t>(rt.reg_read(UC_ARM_REG_R2))));
         });
     }
     if (std::strcmp(name, "glMultMatrixx") == 0) {
         return reg([](Arm32Runtime& rt) {
+            auto fn = reinterpret_cast<void (*)(const GLfloat*)>(gles1_resolve_symbol("glMultMatrixf"));
             const auto* m = static_cast<const int32_t*>(rt.guest_to_host(rt.reg_read(UC_ARM_REG_R0)));
-            if (m) {
+            if (fn && m) {
                 GLfloat mf[16];
                 for (int i = 0; i < 16; ++i) mf[i] = fixed_to_float(m[i]);
-                glMultMatrixf(mf);
+                fn(mf);
             }
         });
     }
     if (std::strcmp(name, "glTexEnvf") == 0) {
         return reg([](Arm32Runtime& rt) {
-            glTexEnvf(rt.reg_read(UC_ARM_REG_R0), rt.reg_read(UC_ARM_REG_R1), bits_to_float(rt.reg_read(UC_ARM_REG_R2)));
+            auto fn = reinterpret_cast<void (*)(GLenum, GLenum, GLfloat)>(gles1_resolve_symbol("glTexEnvf"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0), rt.reg_read(UC_ARM_REG_R1), bits_to_float(rt.reg_read(UC_ARM_REG_R2)));
         });
     }
     if (std::strcmp(name, "glTexParameterx") == 0) {
         return reg([](Arm32Runtime& rt) {
-            glTexParameteri(rt.reg_read(UC_ARM_REG_R0), rt.reg_read(UC_ARM_REG_R1),
-                            static_cast<GLint>(rt.reg_read(UC_ARM_REG_R2)));
+            auto fn = reinterpret_cast<void (*)(GLenum, GLenum, GLint)>(gles1_resolve_symbol("glTexParameterx"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0), rt.reg_read(UC_ARM_REG_R1),
+                       static_cast<GLint>(rt.reg_read(UC_ARM_REG_R2)));
         });
     }
     if (std::strcmp(name, "glTexImage2D") == 0) {
@@ -1226,8 +1335,9 @@ uint32_t Arm32Runtime::resolve_import(const char* name) {
     }
     if (std::strcmp(name, "glNormalPointer") == 0) {
         return reg([](Arm32Runtime& rt) {
-            glNormalPointer(rt.reg_read(UC_ARM_REG_R0), static_cast<GLsizei>(rt.reg_read(UC_ARM_REG_R1)),
-                            rt.guest_to_host(rt.reg_read(UC_ARM_REG_R2)));
+            auto fn = reinterpret_cast<void (*)(GLenum, GLsizei, const void*)>(gles1_resolve_symbol("glNormalPointer"));
+            if (fn) fn(rt.reg_read(UC_ARM_REG_R0), static_cast<GLsizei>(rt.reg_read(UC_ARM_REG_R1)),
+                       rt.guest_to_host(rt.reg_read(UC_ARM_REG_R2)));
         });
     }
     if (std::strcmp(name, "glDrawArrays") == 0) {

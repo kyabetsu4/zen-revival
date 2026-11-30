@@ -1,5 +1,344 @@
 #include "zen/gles1_bridge.h"
 
+#ifdef __ANDROID__
+
+#include <GLES2/gl2.h>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace zen {
+
+namespace {
+
+constexpr GLenum kGLFixed = 0x140C;
+constexpr GLenum kGLModelview = 0x1700;
+constexpr GLenum kGLProjection = 0x1701;
+
+int g_vp_x = 0;
+int g_vp_y = 0;
+int g_vp_w = 800;
+int g_vp_h = 480;
+int g_tex_w = 0;
+int g_tex_h = 0;
+UpscaleMode g_upscale_mode = UpscaleMode::Sharp;
+
+// Minimal GLES 1.1 state tracked for GLES 2.0 translation
+GLenum g_matrix_mode = kGLModelview;
+float g_proj[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+float g_mv[16]   = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+
+float* cur_mat() {
+    return (g_matrix_mode == kGLProjection) ? g_proj : g_mv;
+}
+
+void mat_identity(float m[16]) {
+    std::memset(m, 0, 16 * sizeof(float));
+    m[0] = m[5] = m[10] = m[15] = 1.0f;
+}
+
+void mat_mul(const float a[16], const float b[16], float out[16]) {
+    float r[16];
+    for (int c = 0; c < 4; ++c) {
+        for (int row = 0; row < 4; ++row) {
+            r[c * 4 + row] =
+                a[0 * 4 + row] * b[c * 4 + 0] +
+                a[1 * 4 + row] * b[c * 4 + 1] +
+                a[2 * 4 + row] * b[c * 4 + 2] +
+                a[3 * 4 + row] * b[c * 4 + 3];
+        }
+    }
+    std::memcpy(out, r, sizeof(r));
+}
+
+struct PtrState {
+    GLint size = 0;
+    GLenum type = GL_FLOAT;
+    GLsizei stride = 0;
+    const void* ptr = nullptr;
+};
+
+PtrState g_vtx_ptr{};
+PtrState g_tex_ptr{};
+PtrState g_col_ptr{};
+
+GLuint g_es2_prog = 0;
+GLint g_loc_mvp = -1;
+GLint g_loc_tex = -1;
+GLint g_loc_tex_size = -1;
+GLint g_attr_pos = -1;
+GLint g_attr_uv = -1;
+
+constexpr const char* kEs2Vert = R"GLSL(
+attribute vec4 aPos;
+attribute vec2 aUV;
+uniform mat4 uMVP;
+varying vec2 vUV;
+void main() {
+    vUV = aUV;
+    gl_Position = uMVP * aPos;
+}
+)GLSL";
+
+constexpr const char* kEs2FragSharp = R"GLSL(
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uTexSize;
+varying vec2 vUV;
+void main() {
+    vec2 texel = vUV * uTexSize;
+    vec2 f = fract(texel);
+    vec2 sharpness = clamp((f - 0.5) * 4.0 + 0.5, 0.0, 1.0);
+    vec2 uv = (floor(texel) + sharpness) / uTexSize;
+    gl_FragColor = texture2D(uTex, uv);
+}
+)GLSL";
+
+void ensure_es2_program() {
+    if (g_es2_prog) return;
+    auto compile = [](GLenum type, const char* src) -> GLuint {
+        GLuint s = glCreateShader(type);
+        glShaderSource(s, 1, &src, nullptr);
+        glCompileShader(s);
+        GLint ok = 0;
+        glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            char log[512] = {};
+            glGetShaderInfoLog(s, sizeof(log), nullptr, log);
+            std::fprintf(stderr, "[GLES2] Shader error: %s\n", log);
+            glDeleteShader(s);
+            return 0;
+        }
+        return s;
+    };
+    GLuint vs = compile(GL_VERTEX_SHADER, kEs2Vert);
+    GLuint fs = compile(GL_FRAGMENT_SHADER, kEs2FragSharp);
+    if (!vs || !fs) return;
+    g_es2_prog = glCreateProgram();
+    glAttachShader(g_es2_prog, vs);
+    glAttachShader(g_es2_prog, fs);
+    glLinkProgram(g_es2_prog);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    g_loc_mvp = glGetUniformLocation(g_es2_prog, "uMVP");
+    g_loc_tex = glGetUniformLocation(g_es2_prog, "uTex");
+    g_loc_tex_size = glGetUniformLocation(g_es2_prog, "uTexSize");
+    g_attr_pos = glGetAttribLocation(g_es2_prog, "aPos");
+    g_attr_uv = glGetAttribLocation(g_es2_prog, "aUV");
+}
+
+void unpack_to_floats(const PtrState& st, GLint first, GLsizei count, int out_comps, std::vector<float>& out) {
+    out.assign(static_cast<size_t>(count) * out_comps, 0.0f);
+    if (!st.ptr || st.size <= 0) return;
+    int elem_sz = 4;
+    if (st.type == GL_SHORT || st.type == GL_UNSIGNED_SHORT) elem_sz = 2;
+    else if (st.type == GL_BYTE || st.type == GL_UNSIGNED_BYTE) elem_sz = 1;
+    int stride = (st.stride > 0) ? st.stride : (st.size * elem_sz);
+    const auto* base = static_cast<const uint8_t*>(st.ptr) + static_cast<size_t>(first) * stride;
+    for (GLsizei i = 0; i < count; ++i) {
+        const uint8_t* p = base + static_cast<size_t>(i) * stride;
+        for (int c = 0; c < st.size && c < out_comps; ++c) {
+            float v = 0.0f;
+            if (st.type == GL_FLOAT) {
+                std::memcpy(&v, p + c * 4, 4);
+            } else if (st.type == kGLFixed) {
+                int32_t fx = 0;
+                std::memcpy(&fx, p + c * 4, 4);
+                v = static_cast<float>(fx) / 65536.0f;
+            } else if (st.type == GL_SHORT) {
+                int16_t s = 0;
+                std::memcpy(&s, p + c * 2, 2);
+                v = static_cast<float>(s);
+            } else if (st.type == GL_UNSIGNED_BYTE) {
+                v = static_cast<float>(p[c]) / 255.0f;
+            }
+            out[static_cast<size_t>(i) * out_comps + c] = v;
+        }
+        if (out_comps == 4 && st.size < 4) {
+            out[static_cast<size_t>(i) * 4 + 3] = 1.0f;
+        }
+    }
+}
+
+void es2_glMatrixMode(GLenum mode) { g_matrix_mode = mode; }
+void es2_glLoadIdentity() { mat_identity(cur_mat()); }
+void es2_glOrthof(GLfloat l, GLfloat r, GLfloat b, GLfloat t, GLfloat n, GLfloat f) {
+    float o[16] = {};
+    o[0]  = 2.0f / (r - l);
+    o[5]  = 2.0f / (t - b);
+    o[10] = -2.0f / (f - n);
+    o[12] = -(r + l) / (r - l);
+    o[13] = -(t + b) / (t - b);
+    o[14] = -(f + n) / (f - n);
+    o[15] = 1.0f;
+    mat_mul(cur_mat(), o, cur_mat());
+}
+void es2_glFrustumf(GLfloat l, GLfloat r, GLfloat b, GLfloat t, GLfloat n, GLfloat f) {
+    float fr[16] = {};
+    fr[0]  = (2.0f * n) / (r - l);
+    fr[5]  = (2.0f * n) / (t - b);
+    fr[8]  = (r + l) / (r - l);
+    fr[9]  = (t + b) / (t - b);
+    fr[10] = -(f + n) / (f - n);
+    fr[11] = -1.0f;
+    fr[14] = -(2.0f * f * n) / (f - n);
+    mat_mul(cur_mat(), fr, cur_mat());
+}
+void es2_glTranslatef(GLfloat x, GLfloat y, GLfloat z) {
+    float tr[16];
+    mat_identity(tr);
+    tr[12] = x; tr[13] = y; tr[14] = z;
+    mat_mul(cur_mat(), tr, cur_mat());
+}
+void es2_glMultMatrixf(const GLfloat* m) {
+    if (m) mat_mul(cur_mat(), m, cur_mat());
+}
+void es2_glEnable(GLenum cap) {
+    if (cap == GL_BLEND || cap == GL_SCISSOR_TEST || cap == GL_DEPTH_TEST || cap == GL_CULL_FACE) {
+        glEnable(cap);
+    }
+}
+void es2_glDisable(GLenum cap) {
+    if (cap == GL_BLEND || cap == GL_SCISSOR_TEST || cap == GL_DEPTH_TEST || cap == GL_CULL_FACE) {
+        glDisable(cap);
+    }
+}
+void es2_glEnableClientState(GLenum) {}
+void es2_glDisableClientState(GLenum) {}
+void es2_glTexEnvf(GLenum, GLenum, GLfloat) {}
+void es2_glHint(GLenum, GLenum) {}
+void es2_glNormalPointer(GLenum, GLsizei, const void*) {}
+void es2_glClearColorx(GLint r, GLint g, GLint b, GLint a) {
+    glClearColor(r / 65536.0f, g / 65536.0f, b / 65536.0f, a / 65536.0f);
+}
+void es2_glTexParameterx(GLenum target, GLenum pname, GLint param) {
+    if (pname == GL_TEXTURE_MIN_FILTER || pname == GL_TEXTURE_MAG_FILTER) {
+        glTexParameteri(target, pname, GL_LINEAR);
+    } else if (pname == GL_TEXTURE_WRAP_S || pname == GL_TEXTURE_WRAP_T) {
+        glTexParameteri(target, pname, GL_CLAMP_TO_EDGE);
+    }
+}
+void es2_glTexImage2D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
+                      GLint border, GLenum format, GLenum type, const void* pixels) {
+    if (width > 0 && height > 0) {
+        g_tex_w = width;
+        g_tex_h = height;
+    }
+    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(target, level, format, width, height, border, format, type, pixels);
+}
+void es2_glTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                         GLsizei width, GLsizei height, GLenum format, GLenum type, const void* pixels) {
+    if (g_tex_w == 0 || g_tex_h == 0) {
+        g_tex_w = width;
+        g_tex_h = height;
+    }
+    glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+}
+void es2_glVertexPointer(GLint size, GLenum type, GLsizei stride, const void* ptr) {
+    g_vtx_ptr = {size, type, stride, ptr};
+}
+void es2_glTexCoordPointer(GLint size, GLenum type, GLsizei stride, const void* ptr) {
+    g_tex_ptr = {size, type, stride, ptr};
+}
+void es2_glColorPointer(GLint size, GLenum type, GLsizei stride, const void* ptr) {
+    g_col_ptr = {size, type, stride, ptr};
+}
+void es2_glViewport(GLint, GLint, GLsizei, GLsizei) {
+    glViewport(g_vp_x, g_vp_y, g_vp_w, g_vp_h);
+}
+void es2_glDrawArrays(GLenum mode, GLint first, GLsizei count) {
+    if (count <= 0) return;
+    ensure_es2_program();
+    if (!g_es2_prog) return;
+
+    std::vector<float> pos, uv;
+    unpack_to_floats(g_vtx_ptr, first, count, 4, pos);
+    unpack_to_floats(g_tex_ptr, first, count, 2, uv);
+
+    float mvp[16];
+    mat_mul(g_proj, g_mv, mvp);
+
+    glViewport(g_vp_x, g_vp_y, g_vp_w, g_vp_h);
+    glUseProgram(g_es2_prog);
+    glUniformMatrix4fv(g_loc_mvp, 1, GL_FALSE, mvp);
+    glUniform1i(g_loc_tex, 0);
+    glUniform2f(g_loc_tex_size,
+                static_cast<float>(g_tex_w > 0 ? g_tex_w : 512),
+                static_cast<float>(g_tex_h > 0 ? g_tex_h : 512));
+
+    glEnableVertexAttribArray(g_attr_pos);
+    glEnableVertexAttribArray(g_attr_uv);
+    glVertexAttribPointer(g_attr_pos, 4, GL_FLOAT, GL_FALSE, 0, pos.data());
+    glVertexAttribPointer(g_attr_uv,  2, GL_FLOAT, GL_FALSE, 0, uv.data());
+    glDrawArrays(mode, 0, count);
+    glDisableVertexAttribArray(g_attr_pos);
+    glDisableVertexAttribArray(g_attr_uv);
+    glUseProgram(0);
+}
+
+} // namespace
+
+void gles1_set_viewport_rect(int x, int y, int width, int height) {
+    g_vp_x = x; g_vp_y = y; g_vp_w = width; g_vp_h = height;
+}
+void gles1_set_upscale_mode(UpscaleMode mode) { g_upscale_mode = mode; }
+UpscaleMode gles1_get_upscale_mode() { return g_upscale_mode; }
+void gles1_reset_shader() {
+    g_tex_w = 0;
+    g_tex_h = 0;
+    mat_identity(g_proj);
+    mat_identity(g_mv);
+    glUseProgram(0);
+}
+
+void* gles1_resolve_symbol(const char* name) {
+    if (!name) return nullptr;
+#define GL_SYM(sym_name, fn) if (std::strcmp(name, sym_name) == 0) return reinterpret_cast<void*>(&fn)
+    GL_SYM("glActiveTexture", glActiveTexture);
+    GL_SYM("glBindTexture", glBindTexture);
+    GL_SYM("glClear", glClear);
+    GL_SYM("glClearColor", glClearColor);
+    GL_SYM("glClearColorx", es2_glClearColorx);
+    GL_SYM("glColorPointer", es2_glColorPointer);
+    GL_SYM("glDisable", es2_glDisable);
+    GL_SYM("glDisableClientState", es2_glDisableClientState);
+    GL_SYM("glDrawArrays", es2_glDrawArrays);
+    GL_SYM("glEnable", es2_glEnable);
+    GL_SYM("glEnableClientState", es2_glEnableClientState);
+    GL_SYM("glGenTextures", glGenTextures);
+    GL_SYM("glDeleteTextures", glDeleteTextures);
+    GL_SYM("glHint", es2_glHint);
+    GL_SYM("glLoadIdentity", es2_glLoadIdentity);
+    GL_SYM("glMatrixMode", es2_glMatrixMode);
+    GL_SYM("glNormalPointer", es2_glNormalPointer);
+    GL_SYM("glOrthof", es2_glOrthof);
+    GL_SYM("glFrustumf", es2_glFrustumf);
+    GL_SYM("glTranslatef", es2_glTranslatef);
+    GL_SYM("glMultMatrixf", es2_glMultMatrixf);
+    GL_SYM("glTexCoordPointer", es2_glTexCoordPointer);
+    GL_SYM("glTexEnvf", es2_glTexEnvf);
+    GL_SYM("glTexImage2D", es2_glTexImage2D);
+    GL_SYM("glTexParameteri", glTexParameteri);
+    GL_SYM("glTexParameterx", es2_glTexParameterx);
+    GL_SYM("glTexSubImage2D", es2_glTexSubImage2D);
+    GL_SYM("glVertexPointer", es2_glVertexPointer);
+    GL_SYM("glViewport", es2_glViewport);
+    GL_SYM("glBlendFunc", glBlendFunc);
+    GL_SYM("glScissor", glScissor);
+#undef GL_SYM
+    return nullptr;
+}
+
+} // namespace zen
+
+#else // Desktop OpenGL 2.1 (Linux / Steam Deck)
+
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <SDL2/SDL.h>
@@ -22,7 +361,7 @@ int g_vp_h = 480;
 
 int g_tex_w = 0;
 int g_tex_h = 0;
-UpscaleMode g_upscale_mode = UpscaleMode::Xbr;
+UpscaleMode g_upscale_mode = UpscaleMode::Sharp;
 
 struct ShaderApi {
     bool loaded = false;
@@ -504,9 +843,12 @@ void* gles1_resolve_symbol(const char* name) {
     GL_SYM("glTranslatef", glTranslatef);
     GL_SYM("glScalef", glScalef);
     GL_SYM("glRotatef", glRotatef);
+    GL_SYM("glMultMatrixf", glMultMatrixf);
 
 #undef GL_SYM
     return nullptr;
 }
 
 } // namespace zen
+
+#endif // __ANDROID__

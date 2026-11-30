@@ -1,16 +1,35 @@
 # zen-revival
 
-A native **Steam Deck / Linux** runtime and launcher for classic Android games, starting with **Zenonia 1–4** (bring your own APKs).
+A native **Steam Deck / Linux** and **Android (ARM64)** runtime and unified collection launcher for **Zenonia 1–4** (bring your own APKs).
 
-Instead of running a heavy Android VM, `zen-revival` loads the original Android `.so` game libraries directly on Linux with:
-- **Reusable Android Native Runtime (`runtime/`)**: Custom ELF loader + Bionic-to-glibc ABI shims, Fake JNI (`JNIEnv`/`JavaVM`), OpenGL ES 1.1 → Desktop OpenGL bridge, direct APK asset VFS, isolated per-game save directories, and symbol-level hooking.
-- **Native Steam Deck Experience**: SDL2 + OpenGL windowing, crisp pixel-art aspect ratio scaling (e.g. 5:3 pillarbox), native Steam Deck gamepad support, and runtime hooks to **hide on-screen touch controls** (`GVUIController`).
-- **Modular Game Plugins (`games/`)**: Clean per-game JNI/input/hook bindings—starting with **Zenonia 3** (`x86` native backend), then expanding to **Zenonia 1, 2, and 4** (with an `arm32` backend for ARM-only APKs) and other classic Android titles.
+Instead of running a heavy Android VM, `zen-revival` runs the original Android `.so` game libraries natively with:
+- **Reusable Android Native Runtime (`runtime/`)**: Direct APK VFS, Fake JNI (`JNIEnv`/`JavaVM`), Unicorn ARM32 JIT (for ARM-only APKs and 64-bit-only Android 14+ devices), custom x86 ELF loader + Bionic shims (on Linux/Steam Deck), OpenGL ES 1.1 → Desktop GL 2.1 / GLES 2.0 bridge with Sharp Bilinear scaling, and SDL2 audio (`dr_mp3` + `stb_vorbis`).
+- **4-Slice Diagonal Collection Launcher (`launcher/`)**: Controller- and touch-friendly launcher for Zenonia 1–4 with automatic APK discovery, per-game save isolation, and optional touch UI hiding.
+- **Separate Releases**: GitHub Releases ship two independent downloads:
+  - **`zen-revival-linux-x86-steamdeck.tar.gz`** — for Steam Deck / Linux
+  - **`zen-revival-android-arm64.apk`** — for Android 7.0+ (`arm64-v8a`, including modern 64-bit-only Android 14/15/16 phones and handhelds like Odin / Retroid / Backbone)
 
-## Roadmap
-1. **Milestone 1 (In Progress):** Zenonia 3 native x86 bring-up on Steam Deck (graphics, assets, saves, gamepad, touch-UI removal, audio).
-2. **Milestone 2:** Controller-friendly Steam Deck launcher for Zenonia 1–4 (BYO APK import, display/UI toggles, save management).
-3. **Milestone 3:** ARM32 backend for Zenonia 1, 2, and 4 (and general classic Android `.so` games).
+## Installation
+
+### Steam Deck / Linux
+1. Download `zen-revival-linux-x86-steamdeck.tar.gz` from [Releases](https://github.com/kyabetsu4/zen-revival/releases) and extract it.
+2. Place your legally obtained APKs in `~/.local/share/zen-revival/apks/`:
+   - `Zenonia 1.apk`
+   - `Zenonia 2.apk`
+   - `Zenonia 3.apk`
+   - `Zenonia 4.apk`
+3. Run `./launch-zenonia.sh` (or add `launch-zenonia.sh` as a Non-Steam Game for Gaming Mode).
+
+### Android (Phones & Handhelds)
+1. Download and install `zen-revival-android-arm64.apk` from [Releases](https://github.com/kyabetsu4/zen-revival/releases).
+2. Launch the app once so it creates its data folder, then place your APKs in:
+   - `/Android/data/com.zenrevival.app/files/apks/` (`Zenonia 1.apk` – `Zenonia 4.apk`)
+3. On phones without a controller, touch controls stay enabled automatically; on Android handhelds/controllers, touch UI hides automatically (toggleable with `X` in the launcher).
+
+## Controls
+- **D-Pad / Left Stick:** Move / Navigate launcher
+- **A / B / X / Y / LB / RB:** Attack, Skills, Menus, Confirm/Cancel
+- **Select + Start** (or Android Back gesture): Return to Collection Launcher
 
 ## Legal
 This repository contains **no copyrighted game files, APKs, or assets**. You must supply your own legally obtained APK files.

@@ -1,7 +1,11 @@
 #include "zen/host_app.h"
 #include "zen/gles1_bridge.h"
 
+#ifdef __ANDROID__
+#include <GLES2/gl2.h>
+#else
 #include <GL/gl.h>
+#endif
 #include <SDL2/SDL.h>
 #include <algorithm>
 #include <cstdio>
@@ -51,17 +55,21 @@ bool run_plugin_in_window(SDL_Window* window,
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_SCISSOR_TEST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+#ifdef __ANDROID__
+    glUseProgram(0);
+#else
     glDisable(GL_TEXTURE_2D);
     glDisableClientState(GL_VERTEX_ARRAY);
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glDisableClientState(GL_COLOR_ARRAY);
     glDisableClientState(GL_NORMAL_ARRAY);
-    glBindTexture(GL_TEXTURE_2D, 0);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
+#endif
 
     int win_w = cfg.window_width;
     int win_h = cfg.window_height;
@@ -127,7 +135,8 @@ bool run_plugin_in_window(SDL_Window* window,
                     if (ev.key.keysym.sym == SDLK_F11) {
                         is_fullscreen = !is_fullscreen;
                         SDL_SetWindowFullscreen(window, is_fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-                    } else if (ev.key.keysym.sym == SDLK_ESCAPE && (ev.key.keysym.mod & KMOD_SHIFT)) {
+                    } else if (ev.key.keysym.sym == SDLK_AC_BACK ||
+                               (ev.key.keysym.sym == SDLK_ESCAPE && (ev.key.keysym.mod & KMOD_SHIFT))) {
                         running = false;
                     } else {
                         plugin.on_key_event(ev.key.keysym.sym, true);
@@ -162,6 +171,33 @@ bool run_plugin_in_window(SDL_Window* window,
                         }
                     }
                     break;
+                case SDL_FINGERDOWN: {
+                    int ww = 1, wh = 1;
+                    SDL_GetWindowSize(window, &ww, &wh);
+                    int gx, gy;
+                    if (map_pointer(static_cast<int>(ev.tfinger.x * ww), static_cast<int>(ev.tfinger.y * wh), gx, gy)) {
+                        plugin.on_pointer_down(gx, gy);
+                    }
+                    break;
+                }
+                case SDL_FINGERMOTION: {
+                    int ww = 1, wh = 1;
+                    SDL_GetWindowSize(window, &ww, &wh);
+                    int gx, gy;
+                    if (map_pointer(static_cast<int>(ev.tfinger.x * ww), static_cast<int>(ev.tfinger.y * wh), gx, gy)) {
+                        plugin.on_pointer_move(gx, gy);
+                    }
+                    break;
+                }
+                case SDL_FINGERUP: {
+                    int ww = 1, wh = 1;
+                    SDL_GetWindowSize(window, &ww, &wh);
+                    int gx, gy;
+                    if (map_pointer(static_cast<int>(ev.tfinger.x * ww), static_cast<int>(ev.tfinger.y * wh), gx, gy)) {
+                        plugin.on_pointer_up(gx, gy);
+                    }
+                    break;
+                }
                 case SDL_CONTROLLERBUTTONDOWN: {
                     auto btn = static_cast<SDL_GameControllerButton>(ev.cbutton.button);
                     if (btn == SDL_CONTROLLER_BUTTON_BACK) back_held = true;

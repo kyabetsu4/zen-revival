@@ -1,7 +1,9 @@
 #include "collection_ui.h"
 #include "zen/host_app.h"
+#ifndef __ANDROID__
 #include "zenonia3_plugin.h"
 #include "zenonia4_plugin.h"
+#endif
 #ifdef ZEN_HAS_ARM32
 #include "nexus2_arm32_plugin.h"
 #endif
@@ -10,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -31,11 +34,21 @@ void print_usage(const char* argv0) {
 }
 
 std::string default_data_root() {
+#ifdef __ANDROID__
+    if (const char* ext = SDL_AndroidGetExternalStoragePath(); ext && *ext) {
+        return std::string(ext);
+    }
+    if (const char* intl = SDL_AndroidGetInternalStoragePath(); intl && *intl) {
+        return std::string(intl);
+    }
+    return "/sdcard/zen-revival";
+#else
     const char* home = std::getenv("HOME");
     if (home && *home) {
         return std::string(home) + "/.local/share/zen-revival";
     }
     return ".";
+#endif
 }
 
 } // namespace
@@ -76,6 +89,15 @@ int main(int argc, char** argv) {
     }
 
     auto make_plugin = [](const std::string& id) -> std::unique_ptr<zen::GamePlugin> {
+#ifdef __ANDROID__
+#ifdef ZEN_HAS_ARM32
+        if (id == "zenonia1") return zen::Nexus2Arm32Plugin::create_zenonia1();
+        if (id == "zenonia2") return zen::Nexus2Arm32Plugin::create_zenonia2();
+        if (id == "zenonia3") return zen::Nexus2Arm32Plugin::create_zenonia3();
+        if (id == "zenonia4") return zen::Nexus2Arm32Plugin::create_zenonia4();
+#endif
+        return nullptr;
+#else
 #ifdef ZEN_HAS_ARM32
         if (id == "zenonia1") return zen::Nexus2Arm32Plugin::create_zenonia1();
         if (id == "zenonia2") return zen::Nexus2Arm32Plugin::create_zenonia2();
@@ -83,6 +105,7 @@ int main(int argc, char** argv) {
         if (id == "zenonia3") return std::make_unique<zen::Zenonia3Plugin>();
         if (id == "zenonia4") return std::make_unique<zen::Zenonia4Plugin>();
         return nullptr;
+#endif
     };
 
     // Direct-launch mode when --apk is provided
@@ -102,9 +125,22 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+#ifdef __ANDROID__
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(apks_dir, ec);
+        std::filesystem::create_directories(saves_root, ec);
+        std::filesystem::create_directories(data_root + "/art", ec);
+    }
+    cfg.fullscreen = true;
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
@@ -141,6 +177,12 @@ int main(int argc, char** argv) {
             }
         }
     }
+
+#ifdef __ANDROID__
+    // On Android phones without a hardware controller, keep touch controls visible by default;
+    // on Android handhelds (Odin, Retroid, Backbone, etc.), hide them automatically!
+    cfg.hide_touch_ui = (controller != nullptr);
+#endif
 
     while (true) {
         SDL_SetWindowTitle(window, "Zenonia Collection (zen-revival)");

@@ -1,23 +1,23 @@
 #pragma once
 
-#include <GL/gl.h>
+#include "zen/gl_ui.h"
 #include <cctype>
 #include <cstdint>
 #include <cstring>
 
 namespace zen {
 
-// Compact 5x7 pixel bitmap font rendered with OpenGL quads (zero external font deps).
+// Compact 5x7 pixel bitmap font rendered with OpenGL/GLES2 quads (zero external font deps).
 class PixelFont {
 public:
     static void draw_rect(float x, float y, float w, float h, float r, float g, float b, float a = 1.0f) {
-        glColor4f(r, g, b, a);
-        glBegin(GL_QUADS);
-        glVertex2f(x, y);
-        glVertex2f(x + w, y);
-        glVertex2f(x + w, y + h);
-        glVertex2f(x, y + h);
-        glEnd();
+        UiVertex v[4] = {
+            {x,     y,     0, 0, r, g, b, a},
+            {x + w, y,     0, 0, r, g, b, a},
+            {x + w, y + h, 0, 0, r, g, b, a},
+            {x,     y + h, 0, 0, r, g, b, a},
+        };
+        ui_draw_quad(v, 0);
     }
 
     static void draw_border(float x, float y, float w, float h, float t, float r, float g, float b, float a = 1.0f) {
@@ -35,25 +35,19 @@ public:
 
     static void draw_text(const char* text, float x, float y, float scale, float r, float g, float b, float a = 1.0f) {
         if (!text) return;
-        glColor4f(r, g, b, a);
         float cx = x;
         for (const char* p = text; *p; ++p) {
             uint8_t rows[7];
             glyph_rows(static_cast<char>(std::toupper(static_cast<unsigned char>(*p))), rows);
-            glBegin(GL_QUADS);
             for (int row = 0; row < 7; ++row) {
                 for (int col = 0; col < 5; ++col) {
                     if (rows[row] & (1u << (4 - col))) {
                         float px = cx + col * scale;
                         float py = y + row * scale;
-                        glVertex2f(px, py);
-                        glVertex2f(px + scale, py);
-                        glVertex2f(px + scale, py + scale);
-                        glVertex2f(px, py + scale);
+                        draw_rect(px, py, scale, scale, r, g, b, a);
                     }
                 }
             }
-            glEnd();
             cx += 6.0f * scale;
         }
     }

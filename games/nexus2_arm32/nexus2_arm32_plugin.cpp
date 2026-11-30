@@ -69,6 +69,36 @@ std::unique_ptr<Nexus2Arm32Plugin> Nexus2Arm32Plugin::create_zenonia2() {
     return std::make_unique<Nexus2Arm32Plugin>(std::move(cfg));
 }
 
+std::unique_ptr<Nexus2Arm32Plugin> Nexus2Arm32Plugin::create_zenonia3() {
+    Nexus2Arm32Config cfg;
+    cfg.id = "zenonia3";
+    cfg.title = "Zenonia 3: The Midgard Story (zen-revival)";
+    cfg.so_path = "lib/armeabi-v7a/libgameDSO.so";
+    cfg.version = "1.0.7";
+    cfg.player_name = "Chael";
+    cfg.init_width = 800;
+    cfg.init_height = 480;
+    cfg.logical_width = 400;
+    cfg.logical_height = 240;
+    cfg.default_fps = 22;
+    return std::make_unique<Nexus2Arm32Plugin>(std::move(cfg));
+}
+
+std::unique_ptr<Nexus2Arm32Plugin> Nexus2Arm32Plugin::create_zenonia4() {
+    Nexus2Arm32Config cfg;
+    cfg.id = "zenonia4";
+    cfg.title = "Zenonia 4: Return of the Legend (zen-revival)";
+    cfg.so_path = "lib/armeabi-v7a/libgameDSO.so";
+    cfg.version = "1.2.4";
+    cfg.player_name = "Regret";
+    cfg.init_width = 800;
+    cfg.init_height = 480;
+    cfg.logical_width = 800;
+    cfg.logical_height = 480;
+    cfg.default_fps = 22;
+    return std::make_unique<Nexus2Arm32Plugin>(std::move(cfg));
+}
+
 void Nexus2Arm32Plugin::register_jni_callbacks() {
     constexpr const char* kCls = "com/gamevil/nexus2/Natives";
     auto reg = [this](const char* name, const char* sig, Arm32Runtime::JniCallback cb) {
@@ -275,6 +305,8 @@ bool Nexus2Arm32Plugin::init(const LaunchConfig& config, int logical_w, int logi
     // Resolve exported JNI entry points
     fn_init_global_ref_  = arm_.find_symbol("Java_com_gamevil_nexus2_Natives_InitializeJNIGlobalRef");
     fn_native_init_      = arm_.find_symbol("Java_com_gamevil_nexus2_Natives_NativeInit");
+    fn_native_init_buf_  = arm_.find_symbol("Java_com_gamevil_nexus2_Natives_NativeInitWithBufferSize");
+    fn_native_init_dev_  = arm_.find_symbol("Java_com_gamevil_nexus2_Natives_NativeInitDeviceInfo");
     fn_native_resize_    = arm_.find_symbol("Java_com_gamevil_nexus2_Natives_NativeResize");
     fn_native_render_    = arm_.find_symbol("Java_com_gamevil_nexus2_Natives_NativeRender");
     fn_handle_clet_event_= arm_.find_symbol("Java_com_gamevil_nexus2_Natives_handleCletEvent");
@@ -292,9 +324,25 @@ bool Nexus2Arm32Plugin::init(const LaunchConfig& config, int logical_w, int logi
     fn_set_show_map_       = arm_.find_symbol("Java_com_gamevil_nexus2_Natives_SetShowMapButton");
     fn_set_show_slot_swap_ = arm_.find_symbol("Java_com_gamevil_nexus2_Natives_SetShowSlotSwapButton");
 
-    if (!fn_native_init_ || !fn_native_render_) {
-        std::fprintf(stderr, "[%s] Missing required JNI symbols (init=0x%x render=0x%x)\n",
-                     cfg_.id.c_str(), fn_native_init_, fn_native_render_);
+    // Patch out GVUIPlayerController::Draw() on Z3/Z4 when touch UI is hidden
+    if (config_.hide_touch_ui) {
+        if (uint32_t fn_ui_draw = arm_.find_symbol("_ZN20GVUIPlayerController4DrawEv")) {
+            if (void* host_p = arm_.guest_to_host(fn_ui_draw & ~1u)) {
+                if (fn_ui_draw & 1u) {
+                    uint16_t thumb_ret = 0x4770; // bx lr (Thumb)
+                    std::memcpy(host_p, &thumb_ret, sizeof(thumb_ret));
+                } else {
+                    uint32_t arm_ret = 0xE12FFF1Eu; // bx lr (ARM)
+                    std::memcpy(host_p, &arm_ret, sizeof(arm_ret));
+                }
+                std::fprintf(stderr, "[%s] Patched GVUIPlayerController::Draw() (touch UI hidden)\n", cfg_.id.c_str());
+            }
+        }
+    }
+
+    if ((!fn_native_init_ && !fn_native_init_buf_) || !fn_native_render_) {
+        std::fprintf(stderr, "[%s] Missing required JNI symbols (init=0x%x init_buf=0x%x render=0x%x)\n",
+                     cfg_.id.c_str(), fn_native_init_, fn_native_init_buf_, fn_native_render_);
         return false;
     }
 
@@ -313,7 +361,16 @@ bool Nexus2Arm32Plugin::init(const LaunchConfig& config, int logical_w, int logi
     }
 
     std::fprintf(stderr, "[%s] Calling NativeInit...\n", cfg_.id.c_str());
-    arm_.call(fn_native_init_, env, natives_cls_);
+    if (fn_native_init_buf_) {
+        arm_.call(fn_native_init_buf_, env, natives_cls_,
+                  static_cast<uint32_t>(cfg_.init_width), static_cast<uint32_t>(cfg_.init_height));
+        if (fn_native_init_dev_) {
+            arm_.call(fn_native_init_dev_, env, natives_cls_,
+                      static_cast<uint32_t>(cfg_.init_width), static_cast<uint32_t>(cfg_.init_height));
+        }
+    } else {
+        arm_.call(fn_native_init_, env, natives_cls_);
+    }
 
     if (fn_native_resize_) {
         std::fprintf(stderr, "[%s] Calling NativeResize(%d, %d)...\n",
