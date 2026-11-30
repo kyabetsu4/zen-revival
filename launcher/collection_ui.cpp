@@ -471,6 +471,17 @@ LauncherSelection run_collection_launcher(SDL_Window* window,
             } else if (ev.type == SDL_FINGERDOWN) {
                 float mx = ev.tfinger.x * W;
                 float my = ev.tfinger.y * H;
+#ifdef __ANDROID__
+                // Tappable Android bottom control bar (TOUCH UI & ASPECT toggles)
+                if (my >= H - 56.0f) {
+                    if (mx >= W * 0.42f && mx < W * 0.70f) {
+                        shared_cfg.hide_touch_ui = !shared_cfg.hide_touch_ui;
+                    } else if (mx >= W * 0.70f) {
+                        shared_cfg.target_aspect = (shared_cfg.target_aspect > 0.0f) ? 0.0f : (5.0f / 3.0f);
+                    }
+                    continue;
+                }
+#endif
                 float mx_top = mx + (my / H) * kSkew;
                 for (int i = 0; i < 4; ++i) {
                     if (mx_top >= top_x[i] && mx_top < top_x[i + 1]) {
@@ -578,6 +589,24 @@ LauncherSelection run_collection_launcher(SDL_Window* window,
         }
 
         // Ultra-minimal translucent bottom control strip
+#ifdef __ANDROID__
+        PixelFont::draw_rect(0.0f, H - 52.0f, W, 52.0f, 0.03f, 0.04f, 0.07f, 0.82f);
+        PixelFont::draw_text_centered("TAP SLICE TO PLAY", W * 0.21f, H - 33.0f, 1.85f, 0.78f, 0.85f, 0.95f);
+
+        // Tappable TOUCH UI pill
+        PixelFont::draw_rect(W * 0.43f, H - 44.0f, W * 0.25f, 36.0f, 0.10f, 0.14f, 0.22f, 0.92f);
+        PixelFont::draw_border(W * 0.43f, H - 44.0f, W * 0.25f, 36.0f, 1.5f, 0.30f, 0.72f, 0.98f, 0.75f);
+        char touch_btn[64];
+        std::snprintf(touch_btn, sizeof(touch_btn), "TOUCH UI: %s", shared_cfg.hide_touch_ui ? "OFF" : "ON");
+        PixelFont::draw_text_centered(touch_btn, W * 0.555f, H - 33.0f, 1.8f, 0.92f, 0.96f, 1.0f);
+
+        // Tappable ASPECT pill
+        PixelFont::draw_rect(W * 0.71f, H - 44.0f, W * 0.26f, 36.0f, 0.10f, 0.14f, 0.22f, 0.92f);
+        PixelFont::draw_border(W * 0.71f, H - 44.0f, W * 0.26f, 36.0f, 1.5f, 0.30f, 0.72f, 0.98f, 0.75f);
+        char aspect_btn[64];
+        std::snprintf(aspect_btn, sizeof(aspect_btn), "ASPECT: %s", shared_cfg.target_aspect > 0.0f ? "NATIVE" : "FULL");
+        PixelFont::draw_text_centered(aspect_btn, W * 0.84f, H - 33.0f, 1.8f, 0.92f, 0.96f, 1.0f);
+#else
         PixelFont::draw_rect(0.0f, H - 44.0f, W, 44.0f, 0.03f, 0.04f, 0.07f, 0.78f);
         char bar[256];
         std::snprintf(bar, sizeof(bar),
@@ -585,6 +614,7 @@ LauncherSelection run_collection_launcher(SDL_Window* window,
                       shared_cfg.hide_touch_ui ? "OFF" : "ON",
                       shared_cfg.target_aspect > 0.0f ? "NATIVE" : "FULL");
         PixelFont::draw_text_centered(bar, W * 0.5f, H - 29.0f, 1.75f, 0.78f, 0.85f, 0.95f);
+#endif
 
         if (dump_ui && frame_idx == 20) {
             std::vector<uint8_t> rgb(static_cast<size_t>(win_w) * static_cast<size_t>(win_h) * 3);

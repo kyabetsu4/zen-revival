@@ -134,6 +134,8 @@ int main(int argc, char** argv) {
     }
     cfg.fullscreen = true;
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
@@ -184,9 +186,8 @@ int main(int argc, char** argv) {
     }
 
 #ifdef __ANDROID__
-    // On Android phones without a hardware controller, keep touch controls visible by default;
-    // on Android handhelds (Odin, Retroid, Backbone, etc.), hide them automatically!
-    cfg.hide_touch_ui = (controller != nullptr);
+    // On Android, keep original on-screen touch controls visible by default (toggleable in launcher)
+    cfg.hide_touch_ui = false;
 #endif
 
     while (true) {
