@@ -268,6 +268,7 @@ bool Zenonia3Plugin::init(const LaunchConfig& cfg, int logical_w, int logical_h)
     sys_menu_singleton_ = reinterpret_cast<void**>(elf_.find_symbol("_ZN12CGsSingletonI13CMvSystemMenuE13ms_pSingletonE"));
     ui_mgr_singleton_ = reinterpret_cast<void**>(elf_.find_symbol("_ZN12CGsSingletonI8CGsUIMgrE13ms_pSingletonE"));
     fn_get_current_popup_ = reinterpret_cast<FnGetPopup>(elf_.find_symbol("_ZN8CGsUIMgr15GetCurrentPopupEv"));
+    fn_keymap_get_posy_ = reinterpret_cast<FnGetPosY>(elf_.find_symbol("_ZNK9CGsKeymap7GetPosYEv"));
 
     if (!fn_init_jni_ || !fn_native_init_ || !fn_native_resize_ || !fn_native_render_) {
         std::fprintf(stderr, "[Zenonia3] Missing required JNI exports in libgameDSO.so\n");
@@ -374,12 +375,30 @@ void Zenonia3Plugin::render_sys_disabled_overlay() {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     // Dim and label the 3 disabled SYS menu buttons (OPTION, HELP, UI CUSTOMIZING)
-    const float row_y[3] = {79.0f, 121.0f, 163.0f};
-    for (int i = 0; i < 3; ++i) {
-        float y = row_y[i];
+    const float all_row_y[5] = {37.0f, 79.0f, 121.0f, 163.0f, 205.0f};
+    for (int i = 1; i <= 3; ++i) {
+        float y = all_row_y[i];
         PixelFont::draw_rect(116.0f, y, 168.0f, 22.0f, 0.05f, 0.05f, 0.08f, 0.88f);
         PixelFont::draw_border(116.0f, y, 168.0f, 22.0f, 1.0f, 0.85f, 0.28f, 0.28f, 0.85f);
         PixelFont::draw_text_centered("NOT AVAILABLE", 200.0f, y + 6.5f, 1.35f, 0.95f, 0.45f, 0.45f, 0.98f);
+    }
+
+    // Draw a crisp D-pad navigation cursor around the currently selected SYS row (0..4)
+    if (sys_menu_singleton_ && *sys_menu_singleton_ && fn_keymap_get_posy_) {
+        void* keymap = *reinterpret_cast<void**>(static_cast<uint8_t*>(*sys_menu_singleton_) + 0x704);
+        if (keymap) {
+            int sel = fn_keymap_get_posy_(keymap);
+            if (sel >= 0 && sel < 5) {
+                float y = all_row_y[sel];
+                bool disabled = (sel >= 1 && sel <= 3);
+                float cr = disabled ? 1.0f : 1.0f;
+                float cg = disabled ? 0.55f : 0.86f;
+                float cb = disabled ? 0.25f : 0.20f;
+                PixelFont::draw_border(112.0f, y - 3.0f, 176.0f, 28.0f, 2.5f, cr, cg, cb, 1.0f);
+                PixelFont::draw_text(">", 96.0f, y + 4.0f, 2.0f, cr, cg, cb, 1.0f);
+                PixelFont::draw_text("<", 294.0f, y + 4.0f, 2.0f, cr, cg, cb, 1.0f);
+            }
+        }
     }
 
     glMatrixMode(GL_MODELVIEW);
