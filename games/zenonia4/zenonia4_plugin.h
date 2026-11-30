@@ -48,6 +48,7 @@ private:
     int current_ui_status_ = -1;
     int title_skip_tick_ = 0;
     bool boot_title_skipped_ = false;
+    int pending_iap_item_ = -1;
     int target_fps_ = 30;
 
     // Software NexusFont rasterizer state

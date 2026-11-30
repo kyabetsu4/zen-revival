@@ -178,7 +178,20 @@ void Nexus2Arm32Plugin::register_jni_callbacks() {
 
     // Offline stubs
     reg("isNetAvailable", "()I", [](Arm32Runtime&, const std::vector<uint32_t>&) -> uint32_t { return 0; });
-    reg("requestIAP", "(ILjava/lang/String;)V", [](Arm32Runtime&, const std::vector<uint32_t>&) -> uint32_t { return 0; });
+    reg("requestIAP", "(ILjava/lang/String;)V", [this](Arm32Runtime&, const std::vector<uint32_t>& args) -> uint32_t {
+        if (!args.empty()) {
+            pending_iap_item_ = static_cast<int>(args[0]);
+            std::fprintf(stderr, "[%s] Offline IAP granted for item %d\n", cfg_.id.c_str(), pending_iap_item_);
+        }
+        return 0;
+    });
+    reg("requestIAP", "(I)V", [this](Arm32Runtime&, const std::vector<uint32_t>& args) -> uint32_t {
+        if (!args.empty()) {
+            pending_iap_item_ = static_cast<int>(args[0]);
+            std::fprintf(stderr, "[%s] Offline IAP granted for item %d\n", cfg_.id.c_str(), pending_iap_item_);
+        }
+        return 0;
+    });
     reg("openStoreWithProductId", "(Ljava/lang/String;)V", [](Arm32Runtime&, const std::vector<uint32_t>&) -> uint32_t { return 0; });
     reg("TrackEventDispatch", "(Ljava/lang/String;I)V", [](Arm32Runtime&, const std::vector<uint32_t>&) -> uint32_t { return 0; });
     reg("TrackPageViewDispatch", "(Ljava/lang/String;)V", [](Arm32Runtime&, const std::vector<uint32_t>&) -> uint32_t { return 0; });
@@ -390,6 +403,12 @@ bool Nexus2Arm32Plugin::init(const LaunchConfig& config, int logical_w, int logi
 
 void Nexus2Arm32Plugin::render_frame() {
     if (!initialized_ || !fn_native_render_) return;
+
+    if (pending_iap_item_ >= 0) {
+        int item = pending_iap_item_;
+        pending_iap_item_ = -1;
+        send_clet_event(0x20, 1, item);
+    }
 
     // Zenonia 2's initial status 1 is a Java splash/title wait; send Java signal / action key once
     if (cfg_.id == "zenonia2" && !boot_title_skipped_ && current_ui_status_ == 1) {

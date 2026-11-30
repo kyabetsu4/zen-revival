@@ -152,6 +152,21 @@ void Zenonia3Plugin::register_jni_callbacks() {
         r.i = 0;
         return r;
     });
+    // Offline Zen IAP success callback (prevents late-game bag/skill-reset soft-locks)
+    reg("requestIAP", "(ILjava/lang/String;)V", [this](FakeJNIEnv&, const std::vector<jvalue>& args) {
+        if (!args.empty()) {
+            pending_iap_item_ = args[0].i;
+            std::fprintf(stderr, "[Zenonia3] Offline IAP granted for item %d\n", pending_iap_item_);
+        }
+        return jvalue{};
+    });
+    reg("requestIAP", "(I)V", [this](FakeJNIEnv&, const std::vector<jvalue>& args) {
+        if (!args.empty()) {
+            pending_iap_item_ = args[0].i;
+            std::fprintf(stderr, "[Zenonia3] Offline IAP granted for item %d\n", pending_iap_item_);
+        }
+        return jvalue{};
+    });
 
     // Audio & haptics (real SDL2 + dr_mp3 playback!)
     reg("OnSoundPlay", "(IIZ)V", [this](FakeJNIEnv&, const std::vector<jvalue>& args) {
@@ -265,6 +280,12 @@ bool Zenonia3Plugin::init(const LaunchConfig& cfg, int logical_w, int logical_h)
 
 void Zenonia3Plugin::render_frame() {
     if (!initialized_ || !fn_native_render_) return;
+
+    if (pending_iap_item_ >= 0) {
+        int item = pending_iap_item_;
+        pending_iap_item_ = -1;
+        send_clet_event(0x20, 1, item);
+    }
 
     // Step through queued Home Menu key press (hold for 2 frames so KeyProcMenu latches it)
     if (pending_macro_target_ >= 0) {

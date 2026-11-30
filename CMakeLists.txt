@@ -75,7 +75,7 @@ else()
 
     if(ZEN_FORCE_M32 AND UNIX AND NOT APPLE)
         add_compile_options(-m32)
-        add_link_options(-m32)
+        add_link_options(-m32 -static-libstdc++ -static-libgcc "-Wl,-rpath,$ORIGIN")
     endif()
 
     find_package(PkgConfig REQUIRED)

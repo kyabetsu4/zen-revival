@@ -52,6 +52,7 @@ private:
     int pending_macro_step_ = 0;
     int pending_macro_target_ = -1;
     int pending_macro_timer_ = 0;
+    int pending_iap_item_ = -1;
     int target_fps_ = 30;
 
     // Resolved JNI entry points in libgameDSO.so

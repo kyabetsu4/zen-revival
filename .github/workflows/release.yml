@@ -51,6 +51,7 @@ jobs:
         run: |
           mkdir -p dist/zen-revival-linux-steamdeck
           cp build-linux-x86/zen-revival dist/zen-revival-linux-steamdeck/
+          cp -L /usr/lib/i386-linux-gnu/libSDL2-2.0.so.0 dist/zen-revival-linux-steamdeck/
           cp README.md dist/zen-revival-linux-steamdeck/
           cat <<'EOF' > dist/zen-revival-linux-steamdeck/launch-zenonia.sh
           #!/usr/bin/env bash
