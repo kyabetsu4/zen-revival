@@ -265,6 +265,7 @@ bool Zenonia3Plugin::init(const LaunchConfig& cfg, int logical_w, int logical_h)
     fn_resume_ = reinterpret_cast<FnVoid>(elf_.find_symbol("Java_com_gamevil_nexus2_Natives_NativeResumeClet"));
     fn_destroy_ = reinterpret_cast<FnVoid>(elf_.find_symbol("Java_com_gamevil_nexus2_Natives_NativeDestroyClet"));
     fn_is_nexus_one_ = reinterpret_cast<FnBool>(elf_.find_symbol("Java_com_gamevil_nexus2_Natives_NativeIsNexusOne"));
+    sys_menu_singleton_ = reinterpret_cast<void**>(elf_.find_symbol("_ZN12CGsSingletonI13CMvSystemMenuE13ms_pSingletonE"));
 
     if (!fn_init_jni_ || !fn_native_init_ || !fn_native_resize_ || !fn_native_render_) {
         std::fprintf(stderr, "[Zenonia3] Missing required JNI exports in libgameDSO.so\n");
@@ -339,7 +340,50 @@ void Zenonia3Plugin::render_frame() {
     // blank C++ canvas), render our native Steam Deck Home Menu.
     if (current_ui_status_ == 2) {
         render_home_menu_overlay();
+    } else if (sys_menu_singleton_ && *sys_menu_singleton_) {
+        // CMvMenuBase::GetActive() is bit 0 at offset +0x0c
+        const auto* sys_bytes = static_cast<const uint8_t*>(*sys_menu_singleton_);
+        if (sys_bytes[0x0c] & 1u) {
+            render_sys_disabled_overlay();
+        }
     }
+}
+
+void Zenonia3Plugin::render_sys_disabled_overlay() {
+    glPushAttrib(GL_ALL_ATTRIB_BITS);
+    glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(0, 400, 240, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisableClientState(GL_COLOR_ARRAY);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    // Dim and label the 3 disabled SYS menu buttons (OPTION, HELP, UI CUSTOMIZING)
+    const float row_y[3] = {79.0f, 121.0f, 163.0f};
+    for (int i = 0; i < 3; ++i) {
+        float y = row_y[i];
+        PixelFont::draw_rect(116.0f, y, 168.0f, 22.0f, 0.05f, 0.05f, 0.08f, 0.88f);
+        PixelFont::draw_border(116.0f, y, 168.0f, 22.0f, 1.0f, 0.85f, 0.28f, 0.28f, 0.85f);
+        PixelFont::draw_text_centered("NOT AVAILABLE", 200.0f, y + 6.5f, 1.35f, 0.95f, 0.45f, 0.45f, 0.98f);
+    }
+
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glPopClientAttrib();
+    glPopAttrib();
 }
 
 void Zenonia3Plugin::render_home_menu_overlay() {

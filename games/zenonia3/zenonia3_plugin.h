@@ -36,6 +36,7 @@ private:
     void register_jni_callbacks();
     void send_clet_event(int type, int p1, int p2, int p3 = 0);
     void render_home_menu_overlay();
+    void render_sys_disabled_overlay();
     void activate_home_menu_item(int idx);
 
     ApkVfs vfs_;
@@ -70,6 +71,7 @@ private:
     FnVoid fn_resume_ = nullptr;
     FnVoid fn_destroy_ = nullptr;
     FnBool fn_is_nexus_one_ = nullptr;
+    void** sys_menu_singleton_ = nullptr;
 };
 
 } // namespace zen
