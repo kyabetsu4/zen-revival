@@ -71,7 +71,10 @@ private:
     FnVoid fn_resume_ = nullptr;
     FnVoid fn_destroy_ = nullptr;
     FnBool fn_is_nexus_one_ = nullptr;
+    using FnGetPopup = void* (*)(void*);
     void** sys_menu_singleton_ = nullptr;
+    void** ui_mgr_singleton_ = nullptr;
+    FnGetPopup fn_get_current_popup_ = nullptr;
 };
 
 } // namespace zen
