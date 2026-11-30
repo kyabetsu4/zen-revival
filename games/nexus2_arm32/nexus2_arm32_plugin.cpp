@@ -267,18 +267,19 @@ void Nexus2Arm32Plugin::register_jni_callbacks() {
 }
 
 void Nexus2Arm32Plugin::apply_touch_ui_visibility() {
-    const uint32_t env = arm_.jni_env_addr();
-    const uint32_t show = config_.hide_touch_ui ? 0u : 1u;
-    const uint32_t block = config_.hide_touch_ui ? 1u : 0u;
+    // Only force-hide touch controls when hide_touch_ui is enabled!
+    // When touch UI is ON, let the game's own state machine show/hide buttons per screen.
+    if (!config_.hide_touch_ui) return;
 
-    if (fn_set_dpad_block_)     arm_.call(fn_set_dpad_block_, env, natives_cls_, block);
-    if (fn_set_show_dir_)       arm_.call(fn_set_show_dir_, env, natives_cls_, show);
-    if (fn_set_show_select_)    arm_.call(fn_set_show_select_, env, natives_cls_, show);
-    if (fn_set_show_cancel_)    arm_.call(fn_set_show_cancel_, env, natives_cls_, show);
-    if (fn_set_show_back_)      arm_.call(fn_set_show_back_, env, natives_cls_, show);
-    if (fn_set_show_game_menu_) arm_.call(fn_set_show_game_menu_, env, natives_cls_, show);
-    if (fn_set_show_map_)       arm_.call(fn_set_show_map_, env, natives_cls_, show);
-    if (fn_set_show_slot_swap_) arm_.call(fn_set_show_slot_swap_, env, natives_cls_, show);
+    const uint32_t env = arm_.jni_env_addr();
+    if (fn_set_dpad_block_)     arm_.call(fn_set_dpad_block_, env, natives_cls_, 1u);
+    if (fn_set_show_dir_)       arm_.call(fn_set_show_dir_, env, natives_cls_, 0u);
+    if (fn_set_show_select_)    arm_.call(fn_set_show_select_, env, natives_cls_, 0u);
+    if (fn_set_show_cancel_)    arm_.call(fn_set_show_cancel_, env, natives_cls_, 0u);
+    if (fn_set_show_back_)      arm_.call(fn_set_show_back_, env, natives_cls_, 0u);
+    if (fn_set_show_game_menu_) arm_.call(fn_set_show_game_menu_, env, natives_cls_, 0u);
+    if (fn_set_show_map_)       arm_.call(fn_set_show_map_, env, natives_cls_, 0u);
+    if (fn_set_show_slot_swap_) arm_.call(fn_set_show_slot_swap_, env, natives_cls_, 0u);
 }
 
 bool Nexus2Arm32Plugin::init(const LaunchConfig& config, int logical_w, int logical_h) {
