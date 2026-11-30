@@ -14,7 +14,7 @@ struct LaunchConfig {
     int window_height = 800; // Steam Deck native 1280x800
     bool fullscreen = false;
     bool hide_touch_ui = true;
-    float target_aspect = 5.0f / 3.0f; // Classic 800x480 / 400x240 Zenonia aspect ratio
+    float target_aspect = 0.0f;        // Fullscreen fill by default (toggleable with Y in launcher)
     int fps_override = 0;              // 0 = use plugin default, >0 = lock to specific FPS
     UpscaleMode upscale_mode = UpscaleMode::Sharp; // Sharp bilinear pixel scaling
 };

@@ -297,6 +297,26 @@ bool Nexus2Arm32Plugin::init(const LaunchConfig& config, int logical_w, int logi
 
     // Initialize audio mixer from resources.arsc R.raw table
     auto raw_sounds = vfs_.parse_raw_resource_paths();
+    // Zenonia 1 passes the literal numeric suffix of res/raw/snd_NNN.{mp3,ogg}
+    // (0..41 = SFX, 100..108 = BGM), which has a gap between 41 and 100!
+    if (cfg_.id == "zenonia1") {
+        std::vector<std::string> by_num;
+        for (const auto& p : raw_sounds) {
+            auto pos = p.find("snd_");
+            if (pos != std::string::npos) {
+                int num = std::atoi(p.c_str() + pos + 4);
+                if (num >= 0 && num < 512) {
+                    if (static_cast<size_t>(num) >= by_num.size()) {
+                        by_num.resize(static_cast<size_t>(num) + 1);
+                    }
+                    by_num[static_cast<size_t>(num)] = p;
+                }
+            }
+        }
+        if (!by_num.empty()) {
+            raw_sounds = std::move(by_num);
+        }
+    }
     audio_.init(&vfs_, std::move(raw_sounds));
 
     if (!arm_.init(config.save_dir)) {
