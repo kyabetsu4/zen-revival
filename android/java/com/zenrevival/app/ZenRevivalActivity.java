@@ -1,5 +1,6 @@
 package com.zenrevival.app;
 
+import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import android.view.View;
 import org.libsdl.app.SDLActivity;
@@ -17,6 +18,7 @@ public class ZenRevivalActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         File ext = getExternalFilesDir(null);
         if (ext != null) {
             new File(ext, "apks").mkdirs();

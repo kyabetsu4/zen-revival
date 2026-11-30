@@ -133,6 +133,7 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(data_root + "/art", ec);
     }
     cfg.fullscreen = true;
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
@@ -143,8 +144,12 @@ int main(int argc, char** argv) {
 #endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
+#ifdef __ANDROID__
+    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_SHOWN;
+#else
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
     if (cfg.fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+#endif
 
     SDL_Window* window = SDL_CreateWindow(
         "Zenonia Collection (zen-revival)",
