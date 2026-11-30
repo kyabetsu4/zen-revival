@@ -1,0 +1,21 @@
+# Build directories
+build/
+build-*/
+out/
+dist/
+
+# Local APKs, extracted game binaries, assets, and saves (NEVER commit copyrighted game files)
+apks/
+*.apk
+*.obb
+*.so
+*.dex
+saves/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.log
